@@ -307,7 +307,7 @@ function registerIpc() {
   });
   handle('ai:translate-cancel', (requestId) => ai.cancelTranslate(requestId));
   handle('ai:translation', (ref) => ai.cachedTranslation(ref));
-  // AI 整理（“今日”）
+  // AI 整理（“邮件总览”）
   handle('triage:list', () => triage.list());
   handle('triage:status', () => triage.status());
   handle('triage:run', () => {
@@ -352,6 +352,7 @@ function registerIpc() {
   handle('mail:read', ({ accountId, path: p, uid }) => mail.readMessage(accountId, p, uid));
   handle('mail:thread', ({ accountId, path: p, uid }) => mail.thread(accountId, p, uid));
   handle('mail:flags', ({ accountId, path: p, uids, patch }) => mail.setFlags(accountId, p, uids, patch));
+  handle('mail:mark-all-read', ({ accountId, path: p }) => mail.markAllRead(accountId, p));
   handle('mail:move', ({ accountId, path: p, uids, dest }) => mail.moveMessages(accountId, p, uids, dest));
   handle('mail:delete', ({ accountId, path: p, uids, permanent }) => mail.deleteMessages(accountId, p, uids, { permanent }));
   handle('mail:archive', ({ accountId, path: p, uids }) => mail.archiveMessages(accountId, p, uids));

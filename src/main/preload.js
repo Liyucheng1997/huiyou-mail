@@ -82,6 +82,7 @@ contextBridge.exposeInMainWorld('api', {
     read: call('mail:read'),
     thread: call('mail:thread'),
     flags: call('mail:flags'),
+    markAllRead: call('mail:mark-all-read'),
     move: call('mail:move'),
     remove: call('mail:delete'),
     archive: call('mail:archive'),

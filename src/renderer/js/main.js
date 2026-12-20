@@ -26,7 +26,7 @@ async function boot() {
   await loadAccounts();
   state.status = await api.mail.statusAll();
   if (state.view.accountId && !state.accounts.some((a) => a.id === state.view.accountId)) state.view = { type: 'unified', kind: 'inbox' };
-  // 打开就看“今日”：AI 把新邮件读完、分好类的那一页（AI 用不了或自动整理关了，就回到上次看的地方）
+  // 打开就看“邮件总览”：AI 把新邮件读完、分好类的那一页（AI 用不了或自动整理关了，就回到上次看的地方）
   await refreshTriage();
   if (state.triage.status.ready && state.triage.status.auto) state.view = { type: 'ai' };
   initSidebar();
@@ -196,7 +196,7 @@ function wireEvents() {
   updateBadge();
 
   const reload = debounce(() => loadMessages(), 150);
-  // AI 整理：结果变了就刷新（“今日”整页重取；其他视图只更新行上的标记和侧栏数字）
+  // AI 整理：结果变了就刷新（“邮件总览”整页重取；其他视图只更新行上的标记和侧栏数字）
   const reloadTriage = debounce(() => (state.view.type === 'ai' ? loadMessages() : refreshTriage().then(() => loadMessages())), 200);
   api.triage.onChanged(reloadTriage);
   api.triage.onStatus((s) => {

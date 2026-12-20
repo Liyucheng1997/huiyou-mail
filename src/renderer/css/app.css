@@ -93,6 +93,8 @@
 .list-header { padding: 16px 16px 10px 20px; flex: none; }
 .list-title-row { display: flex; align-items: center; gap: 10px; }
 .list-titles { flex: 1; min-width: 0; }
+.list-tools { display: flex; align-items: center; gap: 8px; flex: none; }
+.list-allread { height: 32px; padding: 0 12px; }
 .list-title { font-size: 20px; font-weight: 600; letter-spacing: -0.03em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .list-sub { font-size: 12px; color: var(--text-3); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .seg { display: inline-flex; padding: 3px; border-radius: 99px; background: var(--fill); flex: none; }
@@ -510,8 +512,29 @@ mark { background: var(--warning-bg); color: var(--warning); border-radius: 4px;
 .sep { margin: 0 6px; color: var(--text-4); }
 .set-section-title.first { margin-top: 0; }
 
-/* ---------- 今日（AI 整理）：列表 ---------- */
-.ai-tag { flex: none; font-size: 11px; font-weight: 500; line-height: 18px; padding: 0 7px; border-radius: 99px; background: var(--primary-soft); color: var(--primary); }
+/* ---------- 邮件总览（AI 整理）：四类各一个颜色 ---------- */
+/* 等你回复 蓝 · 要处理 橙 · 知道就行 绿 · 广告 紫。元素加上 cat-xxx 类，里面用 --cat / --cat-bg */
+:root {
+  --c-reply: #0071e3; --c-reply-bg: #e8f2fd;
+  --c-todo: #c45a00; --c-todo-bg: #fff1e2;
+  --c-info: #248a3d; --c-info-bg: #e7f6eb;
+  --c-promo: #8944ab; --c-promo-bg: #f4ebf9;
+}
+:root[data-theme='dark'] {
+  --c-reply: #0a84ff; --c-reply-bg: rgba(10, 132, 255, 0.16);
+  --c-todo: #ff9f0a; --c-todo-bg: rgba(255, 159, 10, 0.15);
+  --c-info: #30d158; --c-info-bg: rgba(48, 209, 88, 0.14);
+  --c-promo: #bf5af2; --c-promo-bg: rgba(191, 90, 242, 0.16);
+}
+.cat-reply { --cat: var(--c-reply); --cat-bg: var(--c-reply-bg); }
+.cat-todo { --cat: var(--c-todo); --cat-bg: var(--c-todo-bg); }
+.cat-info { --cat: var(--c-info); --cat-bg: var(--c-info-bg); }
+.cat-promo { --cat: var(--c-promo); --cat-bg: var(--c-promo-bg); }
+.cat-done { --cat: var(--text-4); --cat-bg: var(--fill); }
+.cat-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--cat, var(--text-4)); flex: none; }
+
+/* ---------- 邮件总览（AI 整理）：列表 ---------- */
+.ai-tag { flex: none; font-size: 11px; font-weight: 500; line-height: 18px; padding: 0 7px; border-radius: 99px; background: var(--cat-bg, var(--primary-soft)); color: var(--cat, var(--primary)); }
 .ai-meta { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 400; color: var(--text-3); white-space: nowrap; }
 .ai-meta .ico { color: var(--text-3); }
 .ai-meta.warn { color: var(--warning); }
@@ -524,6 +547,7 @@ mark { background: var(--warning-bg); color: var(--warning); border-radius: 4px;
 .airow-meta .ai-meta.due .ico { display: inline-block; vertical-align: -2px; margin-right: 5px; }
 .airow.done .mrow-from, .airow.done .airow-sum { color: var(--text-3); font-weight: 400; }
 .ai-group { display: flex; align-items: center; gap: 6px; padding: 14px 12px 6px; }
+.ai-group > span:not(.flex):not(.ai-group-n):not(.cat-dot) { color: var(--cat, inherit); font-weight: 600; }
 .ai-group.foldable { cursor: pointer; }
 .ai-group.foldable:hover { color: var(--text); }
 .ai-group-chev { transition: transform 0.2s var(--ease-out); }
@@ -536,7 +560,7 @@ mark { background: var(--warning-bg); color: var(--warning); border-radius: 4px;
 .ai-bar { height: 3px; margin-top: 9px; border-radius: 3px; background: var(--fill); overflow: hidden; }
 .ai-bar i { display: block; height: 100%; border-radius: 3px; background: var(--primary); transition: width 0.4s var(--ease-out); }
 
-/* ---------- 今日：概览页 ---------- */
+/* ---------- 邮件总览：概览页 ---------- */
 .brief { flex: 1; overflow-y: auto; }
 .brief-inner { max-width: 760px; margin: 0 auto; padding: 40px 36px 48px; }
 .brief-head .btn { margin-top: 18px; height: 36px; }
@@ -549,17 +573,26 @@ mark { background: var(--warning-bg); color: var(--warning); border-radius: 4px;
 .stat { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 14px 16px; border: 0; border-radius: 16px; background: var(--panel-2); text-align: left; transition: background 0.12s, transform 0.2s var(--ease-out); }
 .stat:hover { background: var(--fill); }
 .stat:active { transform: scale(0.98); }
-.stat-n { font-size: 28px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.15; color: var(--text); }
-.stat.hot .stat-n { color: var(--primary); }
+.stat-n { font-size: 28px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.15; color: var(--cat, var(--text)); }
+.stat:not(.zero) { background: var(--cat-bg, var(--panel-2)); }
+.stat:not(.zero):hover { background: var(--cat-bg, var(--fill)); filter: brightness(0.97); }
 .stat.zero .stat-n { color: var(--text-4); }
-.stat-l { font-size: 12.5px; color: var(--text-2); }
+.stat-l { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); }
+.stat:not(.zero) .stat-l { color: var(--cat); font-weight: 500; }
+.stat-l .cat-dot { width: 7px; height: 7px; }
+.stat.zero .cat-dot { opacity: 0.55; }
 .brief-sec { margin-top: 32px; scroll-margin-top: 16px; }
-.brief-sec-title { display: flex; align-items: baseline; gap: 8px; margin-bottom: 12px; font-size: 17px; font-weight: 600; letter-spacing: -0.02em; }
+.brief-sec-title { display: flex; align-items: center; gap: 8px; min-height: 28px; margin-bottom: 10px; font-size: 17px; font-weight: 600; letter-spacing: -0.02em; }
+.brief-sec-title .cat-dot { width: 10px; height: 10px; }
+.brief-sec-title .btn { font-weight: 500; letter-spacing: normal; }
 .brief-sec-title .tabular { font-size: 13px; font-weight: 500; color: var(--text-3); }
 .bcards { display: flex; flex-direction: column; gap: 12px; }
 .bcard { padding: 16px 18px 14px; border-radius: 18px; background: var(--panel-2); cursor: default; transition: background 0.12s; }
 .bcard-top { display: flex; align-items: center; gap: 12px; }
-.bcard .avatar { background: var(--panel); }
+/* 总览里每块左边一道分类色的竖条 */
+.bcard, .brief-sec .brows, .brief-promo { position: relative; }
+.bcard::before, .brief-sec .brows::before, .brief-promo::before { content: ''; position: absolute; left: 0; top: 16px; bottom: 16px; width: 3px; border-radius: 0 3px 3px 0; background: var(--cat, transparent); }
+.bcard .avatar { background: var(--cat-bg, var(--panel)); color: var(--cat, inherit); }
 .bcard-who { flex: 1; min-width: 0; }
 .bcard-name { display: flex; align-items: center; gap: 10px; font-size: 14.5px; font-weight: 600; }
 .bcard-sub { margin-top: 1px; font-size: 12.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -578,8 +611,9 @@ mark { background: var(--warning-bg); color: var(--warning); border-radius: 4px;
 .brow:hover { background: var(--fill); }
 .brow:hover::before, .brow:hover + .brow::before { opacity: 0; }
 .brow-dot { width: 6px; height: 6px; margin: 8px 7px 0; border-radius: 50%; background: var(--text-4); flex: none; }
-.brow-check { width: 20px; height: 20px; margin-top: 1px; border: 1.5px solid var(--line-strong); border-radius: 50%; padding: 0; background: var(--panel); color: transparent; display: flex; align-items: center; justify-content: center; flex: none; transition: border-color 0.12s, color 0.12s, background 0.12s; }
-.brow-check:hover { border-color: var(--primary); background: var(--primary); color: #fff; }
+.brow-check { width: 20px; height: 20px; margin-top: 1px; border: 1.5px solid var(--cat, var(--line-strong)); border-radius: 50%; padding: 0; background: var(--panel); color: transparent; display: flex; align-items: center; justify-content: center; flex: none; transition: border-color 0.12s, color 0.12s, background 0.12s; }
+.brow-check:hover { border-color: var(--cat, var(--primary)); background: var(--cat, var(--primary)); color: #fff; }
+.brow.unread .brow-sum { font-weight: 500; }
 .brow-main { flex: 1; min-width: 0; }
 .brow-sum { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; font-size: 14px; line-height: 1.55; color: var(--text); }
 .brow-meta { margin-top: 2px; font-size: 12px; color: var(--text-3); }
@@ -589,7 +623,7 @@ mark { background: var(--warning-bg); color: var(--warning); border-radius: 4px;
 .bcard .btn:not(.btn-soft):not(.btn-quiet):hover, .brief-banner .btn:not(.btn-soft):hover, .brief-promo .btn:hover, .ai-strip .btn:hover { background: var(--fill-hover); }
 .brief-more { margin-top: 8px; padding-left: 4px; font-size: 12.5px; }
 .brief-promo { display: flex; align-items: center; gap: 12px; padding: 12px 12px 12px 16px; border-radius: 16px; background: var(--panel-2); font-size: 13.5px; }
-.brief-promo-ico { width: 32px; height: 32px; border-radius: 10px; background: var(--panel); color: var(--text-2); display: flex; align-items: center; justify-content: center; flex: none; }
+.brief-promo-ico { width: 32px; height: 32px; border-radius: 10px; background: var(--cat-bg, var(--panel)); color: var(--cat, var(--text-2)); display: flex; align-items: center; justify-content: center; flex: none; }
 .brief-promo-text { flex: 1; min-width: 0; line-height: 1.5; }
 .brief-promo-text .muted { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .brief-done { display: flex; align-items: center; gap: 6px; margin-top: 20px; padding-left: 4px; font-size: 12.5px; }

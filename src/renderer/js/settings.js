@@ -200,11 +200,11 @@ async function ai(main, refresh) {
   main.appendChild(h('<div class="set-section-title first">每日整理</div>'));
   const daily = h('<div class="set-card"></div>');
   daily.appendChild(
-    row('自动整理新邮件', '打开汇邮和收到新邮件时，AI 把邮件读一遍：分成要回复、要处理、知道就行、广告，写好摘要和回复建议，放在“今日”里。AI 只读不改：不会删除、移动或发送任何邮件', switchEl(state.settings.aiAuto !== false, (v) => save({ aiAuto: v })))
+    row('自动整理新邮件', '打开汇邮和收到新邮件时，AI 把邮件读一遍：分成要回复、要处理、知道就行、广告，写好摘要和回复建议，放在“邮件总览”里。AI 只读不改：不会删除、移动或发送任何邮件', switchEl(state.settings.aiAuto !== false, (v) => save({ aiAuto: v })))
   );
   const days = h(`<select class="input">${[1, 2, 3, 5, 7, 14].map((n) => `<option value="${n}" ${n === (Number(state.settings.aiDays) || 3) ? 'selected' : ''}>最近 ${n} 天</option>`).join('')}</select>`);
   days.onchange = () => save({ aiDays: Number(days.value) });
-  daily.appendChild(row('整理范围', '“今日”里显示多久以内收到的邮件；范围越大，第一次整理越久、用的订阅额度越多', days));
+  daily.appendChild(row('整理范围', '“邮件总览”里显示多久以内收到的邮件；范围越大，第一次整理越久、用的订阅额度越多', days));
   daily.appendChild(row('连附件一起读', 'PDF、图片、Word、Excel、PowerPoint 和文本附件的内容也交给 AI 看（单个附件过大时会跳过）', switchEl(state.settings.aiAttachments !== false, (v) => save({ aiAttachments: v }))));
   main.appendChild(daily);
 

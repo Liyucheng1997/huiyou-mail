@@ -4,7 +4,7 @@ import { icon } from './icons.js';
 import {
   state, api, visibleMessages, viewTitle, viewSubtitle, select, selectedMessages, findMessage, loadMessages,
   setFlags, toggleSeen, toggleFlag, trash, archive, spam, move, accountById, folderOf, syncView,
-  CATS, catOf, aiDone, aiViewGroups, aiGroupOpen, AI_ORDER, markDone, setCategory, runTriage,
+  CATS, catOf, aiDone, aiViewGroups, aiGroupOpen, AI_ORDER, markDone, setCategory, runTriage, markAllRead, unreadScope,
 } from './state.js';
 import { showMenu, toast, segmented, choiceDialog, confirmDialog } from './ui.js';
 import { openCompose } from './compose.js';
@@ -29,6 +29,7 @@ export function initList() {
   });
   bus.on('accounts', () => (renderHeader(), renderRows()));
   bus.on('folders', renderHeader);
+  bus.on('unread', renderHeader);
   bus.on('triage', () => {
     if (state.view.type === 'ai') renderRows();
   });
@@ -68,6 +69,12 @@ function renderHeader() {
     btn.onclick = () => (running ? api.triage.stop() : runTriage());
     tools.appendChild(btn);
   } else {
+    const n = unreadCount();
+    if (n) {
+      const all = h(`<button class="btn btn-sm list-allread" title="把这里的 ${n} 封未读邮件都标为已读">${icon('checkAll', 14)}全部已读</button>`);
+      all.onclick = () => askMarkAllRead(n);
+      tools.appendChild(all);
+    }
     tools.appendChild(
       segmented(
         [
@@ -82,6 +89,23 @@ function renderHeader() {
       )
     );
   }
+}
+
+// 当前视图里有多少封未读（文件夹 / 收件箱按服务器上的数，包括还没加载的更早的邮件）
+function unreadCount() {
+  const scope = unreadScope();
+  if (!scope) return state.messages.filter((m) => !m.seen).length;
+  if (state.view.type === 'folder') return folderOf(state.view.accountId, state.view.path)?.unread ?? state.meta.unread ?? 0;
+  return Object.values(state.unread).reduce((a, b) => a + b, 0);
+}
+
+async function askMarkAllRead(n) {
+  const where = state.view.type === 'folder' ? `“${viewTitle()}”里` : state.view.type === 'unified' && state.view.kind !== 'flagged' ? '所有收件箱里' : '这里';
+  if (n > 20) {
+    const ok = await confirmDialog({ title: `把${where}的 ${n} 封未读邮件都标为已读？`, message: '会同步到邮件服务器，在手机等其他设备上也会变成已读。', okText: '全部标为已读', iconName: 'checkAll' });
+    if (!ok) return;
+  }
+  if (await markAllRead()) toast(`已把 ${n} 封邮件标为已读`, 'success');
 }
 
 function emptyState() {
@@ -118,7 +142,7 @@ function rowHtml(m) {
         <span class="mrow-date tabular">${shortDate(m.date)}</span>
       </div>
       <div class="mrow-line2">
-        ${waiting ? `<span class="ai-tag" title="${escapeHtml(m.ai.summary)}">${catOf(m.ai.category).short}</span>` : ''}
+        ${waiting ? `<span class="ai-tag cat-${m.ai.category}" title="${escapeHtml(m.ai.summary)}">${catOf(m.ai.category).short}</span>` : ''}
         <span class="mrow-subject">${escapeHtml(m.subject || '(无主题)')}</span>
         <button class="mrow-star ${m.flagged ? 'on' : ''}" data-a="star" title="星标">${icon('star', 14)}</button>
       </div>
@@ -132,7 +156,7 @@ function rowHtml(m) {
   </div>`;
 }
 
-// ---------- “今日”：按 AI 的分类分组，每行是 AI 写的一句摘要 ----------
+// ---------- “邮件总览”：按 AI 的分类分组，每行是 AI 写的一句摘要 ----------
 function aiRowHtml(m) {
   const key = msgKey(m);
   const a = m.ai;
@@ -141,7 +165,7 @@ function aiRowHtml(m) {
   if (a.risk) meta.push(`<span class="ai-meta danger"><span class="state-dot danger"></span>疑似钓鱼</span>`);
   if (!done && a.priority === 'high' && !a.risk) meta.push(`<span class="ai-meta warn"><span class="state-dot warning"></span>尽快</span>`);
   if (a.deadline) meta.push(`<span class="ai-meta due">${icon('clock', 12)}${escapeHtml(a.deadline)}</span>`);
-  return `<div class="mrow airow ${m.seen ? '' : 'unread'} ${done ? 'done' : ''} ${state.selected.has(key) ? 'selected' : ''}" data-key="${escapeHtml(key)}" draggable="true">
+  return `<div class="mrow airow cat-${done ? 'done' : a.category in GROUP_LABEL ? a.category : 'info'} ${m.seen ? '' : 'unread'} ${done ? 'done' : ''} ${state.selected.has(key) ? 'selected' : ''}" data-key="${escapeHtml(key)}" draggable="true">
     <span class="mrow-dot"></span>
     <span class="avatar">${escapeHtml(initials(m.from))}</span>
     <div class="mrow-main">
@@ -190,8 +214,8 @@ function renderAiRows() {
     if (!list.length) continue;
     const foldable = id in state.aiOpen;
     const open = aiGroupOpen(id);
-    parts.push(`<div class="list-group ai-group ${foldable ? 'foldable' : ''} ${open ? 'open' : ''}" data-g="${id}">
-      ${foldable ? icon('chevron', 13, 'ai-group-chev') : ''}<span>${GROUP_LABEL[id]}</span><span class="ai-group-n tabular">${list.length}</span><span class="flex"></span>
+    parts.push(`<div class="list-group ai-group cat-${id} ${foldable ? 'foldable' : ''} ${open ? 'open' : ''}" data-g="${id}">
+      ${foldable ? icon('chevron', 13, 'ai-group-chev') : '<span class="cat-dot"></span>'}<span>${GROUP_LABEL[id]}</span><span class="ai-group-n tabular">${list.length}</span><span class="flex"></span>
       ${id === 'promo' ? `<button class="link-btn" data-a="clean">全部移到已删除</button>` : ''}
     </div>`);
     if (open) for (const m of list) parts.push(aiRowHtml(m));

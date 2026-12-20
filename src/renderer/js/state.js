@@ -18,9 +18,9 @@ export const state = {
   current: null, // 正在阅读的邮件 key
   settings: {},
   collapsed: {}, // 侧栏折叠
-  // AI 整理：triaged = “今日”里的邮件（带整理结果），pending = 还没整理的封数，status = 进度
+  // AI 整理：triaged = “邮件总览”里的邮件（带整理结果），pending = 还没整理的封数，status = 进度
   triage: { triaged: [], pending: 0, status: { state: 'idle', ready: false, days: 3 } },
-  aiOpen: { promo: false, done: false }, // “今日”里默认收起的两组
+  aiOpen: { promo: false, done: false }, // “邮件总览”里默认收起的两组
 };
 
 export const api = window.api;
@@ -56,7 +56,7 @@ export const catOf = (id) => CATS.find((c) => c.id === id) || CATS[2];
 // 已处理：自己点了“已处理”，或者要回复的那封已经回了
 export const aiDone = (m) => !!m.ai && (m.ai.done || (m.ai.category === 'reply' && m.answered));
 const PRI = { high: 0, normal: 1, low: 2 };
-// 把“今日”的邮件按 需要回复 / 需要处理 / 知道就行 / 广告 / 已处理 分组；组内先急后缓、先新后旧
+// 把“邮件总览”的邮件按 需要回复 / 需要处理 / 知道就行 / 广告 / 已处理 分组；组内先急后缓、先新后旧
 export function aiGroups(list = state.triage.triaged) {
   const groups = { reply: [], todo: [], info: [], promo: [], done: [] };
   for (const m of list) if (m.ai) groups[aiDone(m) ? 'done' : m.ai.category in groups ? m.ai.category : 'info'].push(m);
@@ -68,7 +68,7 @@ export function aiGroups(list = state.triage.triaged) {
 export const AI_ORDER = ['reply', 'todo', 'info', 'promo', 'done'];
 
 export function viewTitle(view = state.view) {
-  if (view.type === 'ai') return '今日';
+  if (view.type === 'ai') return '邮件总览';
   if (view.type === 'unified') return { inbox: '全部收件箱', unread: '未读', flagged: '星标邮件' }[view.kind];
   const f = folderOf(view.accountId, view.path);
   return f ? f.name : view.path;
@@ -101,7 +101,7 @@ export function visibleMessages() {
   return list;
 }
 
-// “今日”列表里的分组（应用了搜索）
+// “邮件总览”列表里的分组（应用了搜索）
 export function aiViewGroups() {
   let list = state.messages.filter((m) => m.ai);
   const q = state.query.trim().toLowerCase();
@@ -127,7 +127,7 @@ export async function loadFolders(accountId) {
   bus.emit('folders', accountId);
 }
 
-// “今日”的数据：侧栏的数字、阅读区的概览、列表都用它
+// “邮件总览”的数据：侧栏的数字、阅读区的概览、列表都用它
 let triageSeq = 0;
 export async function refreshTriage() {
   const seq = ++triageSeq;
@@ -289,6 +289,33 @@ export function setFlags(msgs, patch) {
   if (!msgs.length) return;
   patchLocal(msgs, patch);
   return run(msgs, (g) => api.mail.flags({ ...g, patch }));
+}
+
+// 全部标为已读：文件夹视图标这个文件夹，“全部收件箱 / 未读”标每个邮箱的收件箱（包括还没加载的更早的邮件）；
+// 星标这类混着多个文件夹的视图，只标列表里能看到的
+export function unreadScope(view = state.view) {
+  if (view.type === 'folder') return [{ accountId: view.accountId, path: view.path }];
+  if (view.type === 'unified' && view.kind !== 'flagged') return state.accounts.map((a) => ({ accountId: a.id, path: inboxOf(a.id) }));
+  return null;
+}
+export async function markAllRead(view = state.view) {
+  const scope = unreadScope(view);
+  const visible = state.messages.filter((m) => !m.seen);
+  if (!scope) {
+    await setFlags(visible, { seen: true });
+    return true;
+  }
+  if (visible.length && sameView(view, state.view)) patchLocal(visible, { seen: true });
+  let ok = true;
+  try {
+    await Promise.all(scope.map((s) => api.mail.markAllRead(s)));
+  } catch (err) {
+    ok = false;
+    toast(err.message, 'error', 4000);
+  }
+  loadMessages();
+  refreshUnread();
+  return ok;
 }
 
 export function toggleSeen(msgs) {

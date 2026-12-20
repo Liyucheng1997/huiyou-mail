@@ -28,7 +28,7 @@ export function initReader() {
   render();
 }
 
-// “今日”里没点开邮件时，阅读区显示 AI 写的概览
+// “邮件总览”里没点开邮件时，阅读区显示 AI 写的概览
 const showingBrief = () => state.view.type === 'ai' && !state.serverResults && !state.current && state.selected.size <= 1;
 
 function emptyView(text) {
@@ -247,7 +247,7 @@ function toolbar(m) {
   const f = folderOf(m.accountId, m.path);
   const isDraft = m.draft || f?.specialUse === '\\Drafts';
   const el = h(`<div class="reader-toolbar">
-    ${state.view.type === 'ai' && !state.serverResults ? `<button class="icon-btn" data-a="back" title="回到今日概览 (Esc)">${icon('back')}</button><span class="tb-sep"></span>` : ''}
+    ${state.view.type === 'ai' && !state.serverResults ? `<button class="icon-btn" data-a="back" title="回到邮件总览 (Esc)">${icon('back')}</button><span class="tb-sep"></span>` : ''}
     <div class="tb-group">
       ${isDraft ? `<button class="btn btn-primary btn-sm" data-a="edit">${icon('pen', 14)}编辑草稿</button>` : ''}
       <button class="icon-btn" data-a="reply" title="回复 (R)">${icon('reply')}</button>

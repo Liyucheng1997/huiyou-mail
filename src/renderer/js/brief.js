@@ -1,12 +1,15 @@
-// “今日”概览：在“今日”里没点开邮件时，阅读区显示 AI 整理好的结果——
+// 邮件总览：在“邮件总览”里没点开邮件时，阅读区显示 AI 整理好的结果——
 // 先是等你回复的（带拟好的回复），再是要处理的事，然后是知道就行的，广告只留一行。
+// 四类各有自己的颜色（--cat），要处理和知道就行都是清单：勾掉就是处理完了，也一并标为已读。
 import { h, escapeHtml, displayName, initials, shortDate, msgKey, bus } from './util.js';
 import { icon } from './icons.js';
-import { state, aiGroups, select, markDone, trash, runTriage, accountById, findMessage } from './state.js';
+import { state, aiGroups, select, markDone, setFlags, trash, runTriage, accountById, findMessage } from './state.js';
 import { openCompose } from './compose.js';
 import { confirmDialog } from './ui.js';
 
 const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+const INFO_MAX = 12;
+let infoAll = false; // 知道就行：点过“再显示”就不再只显示前 12 封
 
 function greeting() {
   const hour = new Date().getHours();
@@ -64,7 +67,7 @@ function meta(m, extra = []) {
 
 function replyCard(m) {
   const a = m.ai;
-  return `<div class="bcard" data-key="${escapeHtml(msgKey(m))}">
+  return `<div class="bcard cat-reply" data-key="${escapeHtml(msgKey(m))}">
     <div class="bcard-top">
       <span class="avatar">${escapeHtml(initials(m.from))}</span>
       <div class="bcard-who">
@@ -85,12 +88,13 @@ function replyCard(m) {
   </div>`;
 }
 
-function todoRow(m) {
+// 要处理 / 知道就行：一行一件，左边的圆圈勾掉就是处理完了
+function checkRow(m, tip) {
   const a = m.ai;
   const extra = [];
   if (a.deadline) extra.push(`<span class="brow-due">${icon('clock', 12)}${escapeHtml(a.deadline)}</span>`);
-  return `<div class="brow todo" data-key="${escapeHtml(msgKey(m))}">
-    <button class="brow-check" data-a="done" title="标为已处理">${icon('check', 12)}</button>
+  return `<div class="brow ${m.seen ? '' : 'unread'}" data-key="${escapeHtml(msgKey(m))}">
+    <button class="brow-check" data-a="done" title="${tip}">${icon('check', 12)}</button>
     <div class="brow-main">
       <div class="brow-sum">${escapeHtml(a.summary)}${a.priority === 'high' ? '<span class="ai-meta warn"><span class="state-dot warning"></span>尽快</span>' : ''}</div>
       <div class="brow-meta">${meta(m, extra)}</div>
@@ -98,17 +102,16 @@ function todoRow(m) {
   </div>`;
 }
 
-function infoRow(m) {
-  return `<div class="brow" data-key="${escapeHtml(msgKey(m))}">
-    <span class="brow-dot"></span>
-    <div class="brow-main">
-      <div class="brow-sum">${escapeHtml(m.ai.summary)}</div>
-      <div class="brow-meta">${meta(m, m.ai.deadline ? [`<span class="brow-due">${icon('clock', 12)}${escapeHtml(m.ai.deadline)}</span>`] : [])}</div>
-    </div>
-  </div>`;
-}
+const section = (id, title, n, body, tools = '') =>
+  `<section class="brief-sec cat-${id}" data-sec="${id}"><div class="brief-sec-title"><span class="cat-dot"></span><span>${title}</span><span class="tabular">${n}</span><span class="flex"></span>${tools}</div>${body}</section>`;
 
-const section = (id, title, n, body) => `<section class="brief-sec" data-sec="${id}"><div class="brief-sec-title"><span>${title}</span><span class="tabular">${n}</span></div>${body}</section>`;
+// 勾掉：标为已处理，没读过的一并标为已读（处理完了就不该再算未读）
+function finish(list) {
+  if (!list.length) return;
+  markDone(list, true);
+  const unseen = list.filter((m) => !m.seen);
+  if (unseen.length) setFlags(unseen, { seen: true });
+}
 
 export function renderBrief(root) {
   const prev = root.querySelector('.brief');
@@ -117,11 +120,11 @@ export function renderBrief(root) {
   const st = state.triage.status;
   const total = state.triage.triaged.length;
   const now = new Date();
-  const INFO_MAX = 12;
+  const infoShown = infoAll ? g.info : g.info.slice(0, INFO_MAX);
 
   const stats = [
-    { id: 'reply', label: '等你回复', n: g.reply.length, hot: true },
-    { id: 'todo', label: '要处理', n: g.todo.length, hot: true },
+    { id: 'reply', label: '等你回复', n: g.reply.length },
+    { id: 'todo', label: '要处理', n: g.todo.length },
     { id: 'info', label: '知道就行', n: g.info.length },
     { id: 'promo', label: '广告已放一边', n: g.promo.length },
   ];
@@ -138,25 +141,28 @@ export function renderBrief(root) {
     ${
       total
         ? `<div class="brief-stats">${stats
-            .map((s) => `<button class="stat ${s.hot && s.n ? 'hot' : ''} ${s.n ? '' : 'zero'}" data-a="jump" data-g="${s.id}"><span class="stat-n tabular">${s.n}</span><span class="stat-l">${s.label}</span></button>`)
+            .map((s) => `<button class="stat cat-${s.id} ${s.n ? '' : 'zero'}" data-a="jump" data-g="${s.id}"><span class="stat-n tabular">${s.n}</span><span class="stat-l"><span class="cat-dot"></span>${s.label}</span></button>`)
             .join('')}</div>`
         : ''
     }
     ${g.reply.length ? section('reply', '等你回复', g.reply.length, `<div class="bcards">${g.reply.map(replyCard).join('')}</div>`) : ''}
-    ${g.todo.length ? section('todo', '要处理', g.todo.length, `<div class="brows">${g.todo.map(todoRow).join('')}</div>`) : ''}
+    ${g.todo.length ? section('todo', '要处理', g.todo.length, `<div class="brows">${g.todo.map((m) => checkRow(m, '标为已处理')).join('')}</div>`) : ''}
     ${
       g.info.length
         ? section(
             'info',
             '知道就行',
             g.info.length,
-            `<div class="brows">${g.info.slice(0, INFO_MAX).map(infoRow).join('')}</div>${g.info.length > INFO_MAX ? `<div class="brief-more muted">还有 ${g.info.length - INFO_MAX} 封在左边的列表里</div>` : ''}`
+            `<div class="brows">${infoShown.map((m) => checkRow(m, '知道了')).join('')}</div>${
+              g.info.length > infoShown.length ? `<button class="brief-more link-btn" data-a="info-more">再显示 ${g.info.length - infoShown.length} 封</button>` : ''
+            }`,
+            `<button class="btn btn-sm btn-quiet" data-a="info-all" title="把这 ${g.info.length} 封都勾掉，也一并标为已读">${icon('checkAll', 13)}全部知道了</button>`
           )
         : ''
     }
     ${
       g.promo.length
-        ? `<section class="brief-sec" data-sec="promo"><div class="brief-promo">
+        ? `<section class="brief-sec cat-promo" data-sec="promo"><div class="brief-promo">
         <span class="brief-promo-ico">${icon('megaphone', 16)}</span>
         <div class="brief-promo-text"><div>${g.promo.length} 封广告推广已放到一边</div><div class="muted">${escapeHtml(senders.slice(0, 4).join('、'))}${senders.length > 4 ? ' 等' : ''}</div></div>
         <button class="btn btn-sm" data-a="show-promo">看一眼</button>
@@ -187,6 +193,11 @@ export function renderBrief(root) {
       requestAnimationFrame(() => document.querySelector('#list .ai-group[data-g="promo"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
       return;
     }
+    if (act === 'info-more') {
+      infoAll = true;
+      return renderBrief(root);
+    }
+    if (act === 'info-all') return finish(aiGroups().info);
     if (act === 'clean') {
       const list = aiGroups().promo;
       const ok = await confirmDialog({ title: `把 ${list.length} 封广告邮件移到“已删除”？`, message: '之后还能在“已删除”里找回来。', okText: '移到已删除', danger: true });
@@ -194,7 +205,7 @@ export function renderBrief(root) {
       return;
     }
     if (!m) return;
-    if (act === 'done') return markDone([m], true);
+    if (act === 'done') return finish([m]);
     if (act === 'reply') return openCompose({ mode: 'reply', source: m, prefill: m.ai.reply ? { body: m.ai.reply } : undefined });
     if (act === 'open') {
       if (m.ai.category === 'promo') state.aiOpen.promo = true;

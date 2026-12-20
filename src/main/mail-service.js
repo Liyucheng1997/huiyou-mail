@@ -999,6 +999,32 @@ async function setFlags(accountId, p, uids, patch) {
   }
 }
 
+// 整个文件夹标为已读：已经取到本机的先标（界面立刻变），
+// 还没加载的更早的未读邮件去服务器上找出来一起标，文件夹的未读数才会真的归零
+async function markAllRead(accountId, p) {
+  const cached = loadFolder(accountId, p).messages.filter((m) => !m.seen).map((m) => m.uid);
+  const local = cached.length ? setFlags(accountId, p, cached, { seen: true }).then(() => null, (err) => err) : Promise.resolve(null);
+  let more = 0;
+  try {
+    more = await withMailbox(accountId, p, async (client) => {
+      const known = new Set(cached);
+      const uids = ((await client.search({ seen: false }, { uid: true })) || []).filter((u) => !known.has(u));
+      // 一次别塞太多 UID，命令太长有的服务器会拒
+      for (let i = 0; i < uids.length; i += 500) await client.messageFlagsAdd(uids.slice(i, i + 500).join(','), ['\\Seen'], { uid: true });
+      return uids.length;
+    });
+  } finally {
+    const err = await local;
+    if (err) throw err;
+  }
+  const data = loadFolder(accountId, p);
+  data.unread = data.messages.filter((m) => !m.seen).length;
+  saveFolder(accountId, p, data);
+  updateFolderCounts(accountId, p, data);
+  changed(accountId, p);
+  return cached.length + more;
+}
+
 // 从文件夹里拿走邮件（移动或删除）：本机先拿掉，服务器那边做完再确认；失败就放回来
 async function takeOut(accountId, p, uids, fn) {
   const set = new Set(uids);
@@ -1281,6 +1307,7 @@ module.exports = {
   ownAddresses,
   attachmentContent,
   setFlags,
+  markAllRead,
   moveMessages,
   deleteMessages,
   archiveMessages,

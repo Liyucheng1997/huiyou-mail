@@ -1,8 +1,8 @@
-// 侧栏：写邮件、今日（AI 整理）、全部收件箱 / 未读 / 星标，下面是每个邮箱（点开才显示它的文件夹）
+// 侧栏：写邮件、邮件总览（AI 整理）、全部收件箱 / 未读 / 星标，下面是每个邮箱（点开才显示它的文件夹）
 import { $, h, escapeHtml, bus, relTime } from './util.js';
 import { icon, folderIcon } from './icons.js';
-import { state, api, setView, sameView, accountColorIndex, loadFolders, aiGroups, inboxOf } from './state.js';
-import { showMenu, toast, promptDialog } from './ui.js';
+import { state, api, setView, sameView, accountColorIndex, loadFolders, aiGroups, inboxOf, markAllRead } from './state.js';
+import { showMenu, toast, promptDialog, confirmDialog } from './ui.js';
 import { openAccountDialog } from './account-dialog.js';
 import { openSettings } from './settings.js';
 import { openCompose } from './compose.js';
@@ -38,11 +38,11 @@ function render() {
   compose.onclick = () => openCompose({ mode: 'new' });
   box.appendChild(compose);
 
-  // 今日：还等着你的事（要回复 + 要处理）
+  // 邮件总览：还等着你的事（要回复 + 要处理）
   const g = aiGroups();
   const waiting = g.reply.length + g.todo.length;
   const running = state.triage.status.state === 'running';
-  const today = navItem({ label: '今日', iconName: 'sparkle', active: state.view.type === 'ai', n: waiting, cls: 'nav-today' });
+  const today = navItem({ label: '邮件总览', iconName: 'sparkle', active: state.view.type === 'ai', n: waiting, cls: 'nav-today' });
   if (running) today.appendChild(h('<span class="mini-spin"></span>'));
   today.onclick = () => setView({ type: 'ai' });
   box.appendChild(today);
@@ -113,6 +113,7 @@ function accountSection(acc) {
     showMenu(
       [
         { label: '立即收信', icon: 'refresh', onClick: () => syncAccount(acc) },
+        ...(inboxUnread ? [{ label: '收件箱全部标为已读', icon: 'checkAll', onClick: () => folderAllRead(acc, { path: inboxOf(acc.id), name: '收件箱', unread: inboxUnread }) }] : []),
         { label: '刷新文件夹列表', icon: 'folder', onClick: () => refreshFolders(acc) },
         { label: '新建文件夹…', icon: 'plus', onClick: () => createFolder(acc) },
         'sep',
@@ -156,6 +157,12 @@ function folderItem(acc, f, nested = false) {
   if (depth) el.style.paddingLeft = 10 + depth * 14 + 'px';
   el.title = f.path;
   el.onclick = () => setView(view);
+  if (f.unread) {
+    el.oncontextmenu = (e) => {
+      e.preventDefault();
+      showMenu([{ label: '全部标为已读', icon: 'checkAll', onClick: () => folderAllRead(acc, f) }], e.clientX, e.clientY);
+    };
+  }
   // 拖放邮件到文件夹
   el.addEventListener('dragover', (e) => {
     if (e.dataTransfer.types.includes('application/x-huiyou-mail')) {
@@ -170,6 +177,14 @@ function folderItem(acc, f, nested = false) {
     bus.emit('drop-to-folder', { accountId: acc.id, path: f.path, keys: data });
   });
   return el;
+}
+
+async function folderAllRead(acc, f) {
+  if (f.unread > 20) {
+    const ok = await confirmDialog({ title: `把“${f.name}”里的 ${f.unread} 封未读邮件都标为已读？`, message: '会同步到邮件服务器，在手机等其他设备上也会变成已读。', okText: '全部标为已读', iconName: 'checkAll' });
+    if (!ok) return;
+  }
+  if (await markAllRead({ type: 'folder', accountId: acc.id, path: f.path })) toast(`已把 ${f.unread} 封邮件标为已读`, 'success');
 }
 
 async function syncAccount(acc) {

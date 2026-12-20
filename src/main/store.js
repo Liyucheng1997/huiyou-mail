@@ -37,7 +37,7 @@ const DEFAULT_SETTINGS = {
   aiEffort: 'medium', // low | medium | high
   autoTranslate: false, // 打开外语邮件时自动翻译成中文
   aiAuto: true, // 有新邮件时自动让 AI 读一遍、分类、写摘要
-  aiDays: 3, // “今日”里整理最近几天的邮件
+  aiDays: 3, // “邮件总览”里整理最近几天的邮件
   aiAttachments: true, // 整理时把附件内容也读了
   claudePath: '', // 留空自动检测 // { google: { clientId, clientSecret }, microsoft: { clientId } }
 };

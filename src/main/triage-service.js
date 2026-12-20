@@ -1,6 +1,6 @@
 // AI 整理：把收件箱里新来的邮件（正文 + 附件）交给 Claude 读一遍，
 // 每封分好类（要回复 / 要处理 / 知道就行 / 广告）、写一句摘要和要点，要回复的顺手起草回复。
-// 结果存在本机（triage.json），界面的“今日”就是照着它画的。
+// 结果存在本机（triage.json），界面的“邮件总览”就是照着它画的。
 // 这里的 Claude 没有任何工具，只读、只输出 JSON：它不会动邮箱里的任何东西，回复也只是草稿。
 const store = require('./store');
 const mail = require('./mail-service');
@@ -80,7 +80,7 @@ function inboxWindow() {
 
 const skip = (m, own) => m.draft || own.has(String((m.from && m.from.address) || '').toLowerCase());
 
-// “今日”的内容：最近几天收件箱里已经整理过的邮件，带上整理结果
+// “邮件总览”的内容：最近几天收件箱里已经整理过的邮件，带上整理结果
 function list() {
   const { items } = load();
   const own = mail.ownAddresses();
