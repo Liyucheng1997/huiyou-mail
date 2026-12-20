@@ -132,15 +132,15 @@ npm run dist       # 打包安装版 + 便携版到 dist/
 
 ### 发布新版本
 
-1. 改 `package.json` 的 `version`
-2. `npm run dist`
-3. 提交、推送，然后把四个文件一起上传：
+1. 改 `package.json` 的 `version`，把发布说明写到 `release-notes/<版本>.md`（不写就用提交标题），提交
+2. `npm run release`
+
+脚本会依次：打包 → 把本机装的汇邮静默更新成新版并重新打开（`scripts/install-local.ps1`，装在哪就装回哪；按“所有用户”装的会弹一次管理员确认）→ 推送代码和标签 → 把安装版、`.blockmap`、便携版、`latest.yml` 四个文件上传到 GitHub Release。少了 `latest.yml`，已安装的客户端就检测不到更新。
 
 ```bash
-gh release create v1.0.1 dist/Huiyou-Mail-Setup-1.0.1.exe dist/Huiyou-Mail-Setup-1.0.1.exe.blockmap dist/Huiyou-Mail-1.0.1-portable.exe dist/latest.yml --title "汇邮 1.0.1" --notes-file notes.md
+npm run release -- --local                       # 只打包并更新本机装的版本，先自己用用看
+npm run release -- --skip-build --skip-install   # 满意后接着发布，不用重新打包
 ```
-
-少了 `latest.yml`，已安装的客户端就检测不到更新。
 
 ## 许可
 
