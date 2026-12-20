@@ -558,7 +558,8 @@ function syncFolder(accountId, p) {
       let result;
       if (sig && sameSig(cached, sig)) {
         // 和上次同步完全一样：不用打开文件夹，也不用通知界面
-        if (cached.unread !== sig.unseen) {
+        // （有改动还在排队时，服务器的未读数是旧的，先不动）
+        if (cached.unread !== sig.unseen && !pendingOps.has(key)) {
           cached.unread = sig.unseen;
           saveFolder(accountId, p, cached);
           updateFolderCounts(accountId, p, cached);
@@ -644,9 +645,33 @@ async function doSync(client, accountId, p, sig) {
     }
   }
 
-  const unread = sig ? sig.unseen : ((await client.search({ seen: false }, { uid: true })) || []).length;
-  const messages = [...fresh, ...kept].sort((a, b) => b.uid - a.uid).slice(0, KEEP_MAX);
-  data = { ...data, uidValidity, messages, total: mb.exists, unread, sig: nextSig };
+  let unread = sig ? sig.unseen : ((await client.search({ seen: false }, { uid: true })) || []).length;
+  let total = mb.exists;
+  let messages = [...fresh, ...kept].sort((a, b) => b.uid - a.uid).slice(0, KEEP_MAX);
+  // 用户刚做的改动还在排队（等这次同步放开连接）：服务器给回来的还是旧状态，不能让它盖掉本机已经改好的
+  const pend = pendingOps.get(accountId + '\n' + p);
+  if (pend) {
+    const out = [];
+    for (const m of messages) {
+      if (pend.gone.has(m.uid)) {
+        total--;
+        if (!m.seen) unread--;
+        continue;
+      }
+      const f = pend.flags.get(m.uid);
+      if (!f) {
+        out.push(m);
+        continue;
+      }
+      if ('seen' in f.patch && f.patch.seen !== m.seen) unread += f.patch.seen ? -1 : 1;
+      out.push({ ...m, ...f.patch });
+    }
+    messages = out;
+    fresh = fresh.filter((m) => !pend.gone.has(m.uid));
+    unread = Math.max(0, unread);
+    total = Math.max(0, total);
+  }
+  data = { ...data, uidValidity, messages, total, unread, sig: nextSig };
   saveFolder(accountId, p, data);
   updateFolderCounts(accountId, p, data);
 
@@ -812,7 +837,7 @@ const stubSize = (a) => Number(a.headers && a.headers.get('x-huiyou-size')) || 0
 
 // 单独下载空壳附件的真实内容（解码后），一条命令取回所有要的；下过的留在本机。
 // stubs：解析精简版得到的附件对象。返回 Map：位置 -> 内容
-async function partContents(accountId, p, uid, stubs) {
+async function partContents(accountId, p, uid, stubs, priority = 0) {
   const files = bodyFiles(accountId, p, uid);
   const out = new Map();
   const missing = [];
@@ -826,7 +851,7 @@ async function partContents(accountId, p, uid, stubs) {
       const res = await client.fetchOne(String(uid), { bodyParts: missing.map(stubPart) }, { uid: true });
       if (!res || !res.bodyParts) throw gone();
       return new Map([...res.bodyParts].map(([k, v]) => [String(k).toLowerCase(), v]));
-    }).promise;
+    }, priority).promise;
     for (const a of missing) {
       const part = stubPart(a);
       const body = got.get(part.toLowerCase());
@@ -840,11 +865,11 @@ async function partContents(accountId, p, uid, stubs) {
 }
 
 // 取出几个附件的内容（index 是它在邮件附件列表里的序号）
-async function loadAttachments(accountId, p, uid, indexes) {
-  const mail = await simpleParser(await rawMessage(accountId, p, uid), { keepCidLinks: true });
+async function loadAttachments(accountId, p, uid, indexes, priority = 0) {
+  const mail = await simpleParser(await rawMessage(accountId, p, uid, priority), { keepCidLinks: true });
   const picked = indexes.map((index) => ({ index, a: mail.attachments[index] })).filter((x) => x.a);
   const stubs = picked.map((x) => x.a).filter(stubPart);
-  const got = stubs.length ? await partContents(accountId, p, uid, stubs) : new Map();
+  const got = stubs.length ? await partContents(accountId, p, uid, stubs, priority) : new Map();
   return picked.map(({ index, a }) => ({
     index,
     filename: a.filename || `附件${index + 1}`,
@@ -857,8 +882,9 @@ const fmtAddrs = (v) => (v ? (Array.isArray(v) ? v : [v]).flatMap((x) => x.value
 const INLINE_MAX = 8 * 1024 * 1024; // 比这大的内嵌内容不塞进正文，只当附件列出
 const cidOf = (a) => (a.contentId ? a.contentId.replace(/^<|>$/g, '') : '');
 
-async function readMessage(accountId, p, uid) {
-  const raw = await rawMessage(accountId, p, uid);
+// priority：0 = 用户点开的，1 = 后台（AI 整理）读的，排在用户后面
+async function readMessage(accountId, p, uid, priority = 0) {
+  const raw = await rawMessage(accountId, p, uid, priority);
   // cid 链接留着自己换：精简版里图片可能只是空壳，得先把真内容补回来
   const mail = await simpleParser(raw, { skipTextToHtml: false, keepCidLinks: true });
   let html = mail.html || mail.textAsHtml || '';
@@ -868,7 +894,7 @@ async function readMessage(accountId, p, uid) {
   const cited = (a) => citedIds.has(cidOf(a));
   // 精简版里留了空壳、但正文其实引用了的内嵌内容：现在补下回来
   const need = list.filter((a) => stubPart(a) && cited(a) && stubSize(a) < INLINE_MAX);
-  const got = need.length ? await partContents(accountId, p, uid, need) : new Map();
+  const got = need.length ? await partContents(accountId, p, uid, need, priority) : new Map();
   const attachments = [];
   const uris = new Map();
   list.forEach((a, index) => {
@@ -880,7 +906,7 @@ async function readMessage(accountId, p, uid) {
       if (!/^image\/[\w]+$/i.test(a.contentType) && a.contentDisposition !== 'attachment') return;
     }
     const size = part ? (content ? content.length : stubSize(a)) : a.size || a.content.length;
-    attachments.push({ index, filename: a.filename || `附件${index + 1}`, contentType: a.contentType, size });
+    attachments.push({ index, filename: a.filename || `附件${index + 1}`, contentType: a.contentType, size, inline: cited(a) });
   });
   if (uris.size) html = html.replace(CID_RE, (m, cid) => uris.get(cid) || m);
   return {
@@ -911,36 +937,115 @@ async function attachmentContent(accountId, p, uid, index) {
 }
 
 // ---------- 操作 ----------
+// 标已读 / 星标 / 删除 / 移动都是“本机先改，再告诉服务器”：界面立刻变。
+// 服务器那一步要排在正在进行的收信后面，可能等上几秒；这期间收信拿到的还是旧状态。
+// 所以把还没生效的改动记在这里，同步时（doSync）照着它修正，已读的邮件才不会又变回未读、删掉的又冒出来。
+const pendingOps = new Map(); // accountId\npath -> { flags: Map(uid -> { patch, n }), gone: Map(uid -> n) }
+
+function pendingFor(accountId, p) {
+  const key = accountId + '\n' + p;
+  let e = pendingOps.get(key);
+  if (!e) pendingOps.set(key, (e = { flags: new Map(), gone: new Map() }));
+  return e;
+}
+function releasePending(accountId, p, e) {
+  if (!e.flags.size && !e.gone.size) pendingOps.delete(accountId + '\n' + p);
+}
+const changed = (accountId, p) => emit('mail:changed', { accountId, path: p, newMessages: [] });
+
 async function setFlags(accountId, p, uids, patch) {
   if (!uids.length) return;
-  const range = uids.join(',');
-  await withMailbox(accountId, p, async (client) => {
-    const add = [];
-    const remove = [];
-    if ('seen' in patch) (patch.seen ? add : remove).push('\\Seen');
-    if ('flagged' in patch) (patch.flagged ? add : remove).push('\\Flagged');
-    if ('answered' in patch) (patch.answered ? add : remove).push('\\Answered');
-    if (add.length) await client.messageFlagsAdd(range, add, { uid: true });
-    if (remove.length) await client.messageFlagsRemove(range, remove, { uid: true });
-  });
+  const keys = Object.keys(patch);
+  const set = new Set(uids);
+  const before = new Map();
+  for (const m of loadFolder(accountId, p).messages) if (set.has(m.uid)) before.set(m.uid, Object.fromEntries(keys.map((k) => [k, m[k]])));
+  const pend = pendingFor(accountId, p);
+  for (const uid of uids) {
+    const cur = pend.flags.get(uid) || { patch: {}, n: 0 };
+    pend.flags.set(uid, { patch: { ...cur.patch, ...patch }, n: cur.n + 1 });
+  }
   patchCached(accountId, p, uids, patch);
-  emit('mail:changed', { accountId, path: p, newMessages: [] });
+  changed(accountId, p);
+  const range = uids.join(',');
+  let failed = null;
+  try {
+    await withMailbox(accountId, p, async (client) => {
+      const add = [];
+      const remove = [];
+      if ('seen' in patch) (patch.seen ? add : remove).push('\\Seen');
+      if ('flagged' in patch) (patch.flagged ? add : remove).push('\\Flagged');
+      if ('answered' in patch) (patch.answered ? add : remove).push('\\Answered');
+      if (add.length) await client.messageFlagsAdd(range, add, { uid: true });
+      if (remove.length) await client.messageFlagsRemove(range, remove, { uid: true });
+    });
+  } catch (err) {
+    failed = err;
+  }
+  const undo = [];
+  for (const uid of uids) {
+    const cur = pend.flags.get(uid);
+    if (!cur) continue;
+    if (--cur.n <= 0) {
+      pend.flags.delete(uid);
+      if (failed) undo.push(uid);
+    }
+  }
+  releasePending(accountId, p, pend);
+  if (failed) {
+    // 没改成：把本机改回去（后面还有别的改动在排队的那几封不动）
+    for (const uid of undo) if (before.has(uid)) patchCached(accountId, p, [uid], before.get(uid));
+    changed(accountId, p);
+    throw failed;
+  }
+}
+
+// 从文件夹里拿走邮件（移动或删除）：本机先拿掉，服务器那边做完再确认；失败就放回来
+async function takeOut(accountId, p, uids, fn) {
+  const set = new Set(uids);
+  const removed = loadFolder(accountId, p).messages.filter((m) => set.has(m.uid));
+  const pend = pendingFor(accountId, p);
+  for (const uid of uids) pend.gone.set(uid, (pend.gone.get(uid) || 0) + 1);
+  removeCached(accountId, p, uids);
+  changed(accountId, p);
+  let failed = null;
+  try {
+    await withMailbox(accountId, p, fn);
+  } catch (err) {
+    failed = err;
+  }
+  for (const uid of uids) {
+    const n = (pend.gone.get(uid) || 1) - 1;
+    if (n <= 0) pend.gone.delete(uid);
+    else pend.gone.set(uid, n);
+  }
+  releasePending(accountId, p, pend);
+  if (failed) {
+    if (!failed.gone && removed.length) {
+      const data = loadFolder(accountId, p);
+      const have = new Set(data.messages.map((m) => m.uid));
+      const back = removed.filter((m) => !have.has(m.uid));
+      data.messages = [...data.messages, ...back].sort((a, b) => b.uid - a.uid);
+      data.total += back.length;
+      data.unread += back.filter((m) => !m.seen).length;
+      saveFolder(accountId, p, data);
+      updateFolderCounts(accountId, p, data);
+    }
+    changed(accountId, p);
+    throw failed;
+  }
 }
 
 async function moveMessages(accountId, p, uids, dest) {
   if (!uids.length || dest === p) return;
-  await withMailbox(accountId, p, (client) => client.messageMove(uids.join(','), dest, { uid: true }));
-  removeCached(accountId, p, uids);
-  emit('mail:changed', { accountId, path: p, newMessages: [] });
+  await takeOut(accountId, p, uids, (client) => client.messageMove(uids.join(','), dest, { uid: true }));
   scheduleSync(accountId, dest);
 }
 
 async function deleteMessages(accountId, p, uids, { permanent = false } = {}) {
   const trash = folderBySpecial(accountId, '\\Trash');
   if (!permanent && trash && trash.path !== p) return moveMessages(accountId, p, uids, trash.path);
-  await withMailbox(accountId, p, (client) => client.messageDelete(uids.join(','), { uid: true }));
-  removeCached(accountId, p, uids);
-  emit('mail:changed', { accountId, path: p, newMessages: [] });
+  if (!uids.length) return;
+  await takeOut(accountId, p, uids, (client) => client.messageDelete(uids.join(','), { uid: true }));
 }
 
 async function archiveMessages(accountId, p, uids) {
@@ -1172,6 +1277,8 @@ module.exports = {
   getMessages,
   unreadSummary,
   readMessage,
+  loadAttachments,
+  ownAddresses,
   attachmentContent,
   setFlags,
   moveMessages,

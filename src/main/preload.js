@@ -58,6 +58,17 @@ contextBridge.exposeInMainWorld('api', {
     translation: call('ai:translation'),
     onTranslate: on('ai:translate'),
   },
+  triage: {
+    list: call('triage:list'),
+    status: call('triage:status'),
+    run: call('triage:run'),
+    stop: call('triage:stop'),
+    one: call('triage:one'),
+    done: call('triage:done'),
+    setCategory: call('triage:set-category'),
+    onChanged: on('triage:changed'),
+    onStatus: on('triage:status'),
+  },
   blocklist: { list: call('blocklist:list'), add: call('blocklist:add'), remove: call('blocklist:remove'), onChange: on('ai:blocklist') },
   mail: {
     syncAll: call('mail:sync-all'),

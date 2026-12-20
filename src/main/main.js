@@ -9,6 +9,7 @@ const mail = require('./mail-service');
 const providers = require('./providers');
 const oauth = require('./oauth');
 const ai = require('./ai-service');
+const triage = require('./triage-service');
 const updater = require('./update-service');
 
 const isDev = process.argv.includes('--dev');
@@ -231,6 +232,8 @@ function registerIpc() {
     const next = store.settings.set(patch);
     if ('syncInterval' in patch) scheduleSync();
     if ('aiEffort' in patch || 'claudePath' in patch) ai.reset();
+    if (patch.aiAuto === true || 'aiDays' in patch || 'claudePath' in patch) triage.autoSoon(1000);
+    if (patch.aiAuto === false) triage.stop();
     if ('openAtLogin' in patch) app.setLoginItemSettings({ openAtLogin: !!patch.openAtLogin, args: ['--hidden'] });
     return next;
   });
@@ -280,7 +283,7 @@ function registerIpc() {
     const saved = store.accounts.save(account, secret);
     await mail.disconnect(saved.id);
     firstRun.delete(saved.id);
-    syncAccount(saved.id);
+    syncAccount(saved.id).then(() => triage.autoSoon());
     return store.accounts.publicList().find((a) => a.id === saved.id);
   });
   handle('accounts:remove', async (id) => {
@@ -304,6 +307,17 @@ function registerIpc() {
   });
   handle('ai:translate-cancel', (requestId) => ai.cancelTranslate(requestId));
   handle('ai:translation', (ref) => ai.cachedTranslation(ref));
+  // AI 整理（“今日”）
+  handle('triage:list', () => triage.list());
+  handle('triage:status', () => triage.status());
+  handle('triage:run', () => {
+    triage.start().catch(() => {}); // 进度通过 triage:status 事件推送
+    return true;
+  });
+  handle('triage:stop', () => triage.stop());
+  handle('triage:one', (ref) => triage.one(ref));
+  handle('triage:done', ({ keys, done }) => triage.setDone(keys, done));
+  handle('triage:set-category', ({ key, category }) => triage.setCategory(key, category));
   handle('blocklist:list', () => store.blocklist.list());
   handle('blocklist:add', ({ senders, reason }) => store.blocklist.add(senders, reason));
   handle('blocklist:remove', (senders) => store.blocklist.remove(senders));
@@ -333,7 +347,7 @@ function registerIpc() {
   });
   handle('mail:sync', ({ accountId, path: p }) => mail.syncFolder(accountId, p));
   handle('mail:load-older', ({ accountId, path: p }) => mail.loadOlder(accountId, p));
-  handle('mail:messages', (view) => mail.getMessages(view));
+  handle('mail:messages', (view) => triage.decorate(mail.getMessages(view)));
   handle('mail:unread', () => mail.unreadSummary());
   handle('mail:read', ({ accountId, path: p, uid }) => mail.readMessage(accountId, p, uid));
   handle('mail:thread', ({ accountId, path: p, uid }) => mail.thread(accountId, p, uid));
@@ -386,10 +400,15 @@ app.whenReady().then(() => {
   mail.init({
     emit: (channel, payload) => {
       send(channel, payload);
-      if (channel === 'mail:changed') notify(payload);
+      if (channel === 'mail:changed') {
+        notify(payload);
+        // 收件箱来了新邮件：让 AI 读一遍
+        if (payload.newMessages && payload.newMessages.length && payload.path === mail.inboxPath(payload.accountId)) triage.autoSoon();
+      }
     },
   });
   ai.init((channel, payload) => send(channel, payload));
+  triage.init((channel, payload) => send(channel, payload));
   registerIpc();
   createWindow();
   createTray();
@@ -401,12 +420,12 @@ app.whenReady().then(() => {
     },
   });
   scheduleSync();
-  // 启动后先同步一次（界面会显示缓存，再刷新）
-  setTimeout(syncAll, 600);
+  // 启动后先同步一次（界面会显示缓存，再刷新），收完让 AI 把新邮件读一遍
+  setTimeout(() => syncAll().then(() => triage.autoSoon(500)), 600);
   // 休眠醒来：旧连接已经失效，换新的再收一次，不然要干等到超时
   powerMonitor.on('resume', () => {
     mail.dropConnections();
-    setTimeout(syncAll, 3000);
+    setTimeout(() => syncAll().then(() => triage.autoSoon(500)), 3000);
   });
 });
 
@@ -420,5 +439,7 @@ app.on('window-all-closed', () => {
 
 app.on('will-quit', () => {
   ai.reset();
+  triage.stop();
+  triage.flush();
   mail.disconnectAll();
 });

@@ -2,7 +2,7 @@
 import { $, h, bus, debounce, msgKey, escapeHtml } from './util.js';
 import { icon } from './icons.js';
 import {
-  state, api, loadAccounts, loadMessages, loadFolders, refreshUnread, setView, syncView, select, selectedMessages,
+  state, api, loadAccounts, loadMessages, loadFolders, refreshUnread, refreshTriage, setView, syncView, select, selectedMessages,
   toggleSeen, toggleFlag, trash, archive, inboxOf,
 } from './state.js';
 import { initSidebar, statusText } from './sidebar.js';
@@ -11,7 +11,7 @@ import { initReader, readerAction } from './reader.js';
 import { openCompose, isComposing } from './compose.js';
 import { openSettings } from './settings.js';
 import { openAccountDialog } from './account-dialog.js';
-import { initTheme, toggleTheme, isDark } from './theme.js';
+import { initTheme } from './theme.js';
 import { initUpdate, restartToUpdate, openDownload, updateStatus } from './update.js';
 import { toast, topOverlay } from './ui.js';
 import { initAi, toggleAi, isAiOpen } from './ai-panel.js';
@@ -26,6 +26,9 @@ async function boot() {
   await loadAccounts();
   state.status = await api.mail.statusAll();
   if (state.view.accountId && !state.accounts.some((a) => a.id === state.view.accountId)) state.view = { type: 'unified', kind: 'inbox' };
+  // 打开就看“今日”：AI 把新邮件读完、分好类的那一页（AI 用不了或自动整理关了，就回到上次看的地方）
+  await refreshTriage();
+  if (state.triage.status.ready && state.triage.status.auto) state.view = { type: 'ai' };
   initSidebar();
   initList();
   initReader();
@@ -50,20 +53,13 @@ function buildTitlebar() {
       <button class="search-clear hidden" title="清除">${icon('close', 12)}</button>
     </div>
     <div class="tb-actions">
-      <button class="btn ai-btn" title="AI 助手 (Ctrl+J)">${icon('sparkle', 15)}AI 助手</button>
-      <button class="btn btn-primary compose-btn">${icon('pen', 15)}写邮件</button>
       <button class="tb-round" data-a="sync" title="立即收信 (F5)">${icon('refresh', 17)}</button>
-      <button class="tb-round" data-a="theme" title="切换深色 / 浅色">${icon(isDark() ? 'sun' : 'moon', 17)}</button>
-      <button class="tb-round" data-a="settings" title="设置">${icon('gear', 17)}</button>
+      <button class="btn ai-btn" title="和 AI 对话：让它查邮件、清理、起草 (Ctrl+J)">${icon('sparkle', 15)}问 AI</button>
     </div>`;
-  tb.querySelector('.compose-btn').onclick = () => openCompose({ mode: 'new' });
   const aiBtn = tb.querySelector('.ai-btn');
   aiBtn.onclick = () => toggleAi();
   bus.on('ai-toggle', (on) => aiBtn.classList.toggle('active', on));
   tb.querySelector('[data-a=sync]').onclick = manualSync;
-  tb.querySelector('[data-a=theme]').onclick = toggleTheme;
-  tb.querySelector('[data-a=settings]').onclick = () => openSettings();
-  bus.on('theme', (dark) => (tb.querySelector('[data-a=theme]').innerHTML = icon(dark ? 'sun' : 'moon', 17)));
 
   const input = $('#search');
   const clearBtn = tb.querySelector('.search-clear');
@@ -200,6 +196,14 @@ function wireEvents() {
   updateBadge();
 
   const reload = debounce(() => loadMessages(), 150);
+  // AI 整理：结果变了就刷新（“今日”整页重取；其他视图只更新行上的标记和侧栏数字）
+  const reloadTriage = debounce(() => (state.view.type === 'ai' ? loadMessages() : refreshTriage().then(() => loadMessages())), 200);
+  api.triage.onChanged(reloadTriage);
+  api.triage.onStatus((s) => {
+    state.triage.status = s;
+    bus.emit('triage');
+    renderStatus();
+  });
   window.addEventListener('focus', () => {
     fresh = 0;
     updateBadge();
@@ -210,7 +214,8 @@ function wireEvents() {
       updateBadge();
     }
     const v = state.view;
-    if (v.type === 'unified' || (v.accountId === accountId && v.path === path)) reload();
+    if (v.type === 'unified' || v.type === 'ai' || (v.accountId === accountId && v.path === path)) reload();
+    if (v.type !== 'ai') refreshTriage();
     refreshUnread();
     loadFolders(accountId);
   });

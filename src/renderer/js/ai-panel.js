@@ -59,7 +59,7 @@ export function initAi() {
   root.innerHTML = `
     <div class="ai-head">
       <span class="ai-mark">${icon('sparkle', 16)}</span>
-      <div class="ai-head-text"><div class="ai-title">AI 助手</div><div class="ai-sub">Claude Opus 5.5 · 使用你的 Claude 订阅</div></div>
+      <div class="ai-head-text"><div class="ai-title">问 AI</div><div class="ai-sub">Claude Opus 5.5 · 使用你的 Claude 订阅</div></div>
       <button class="tb-round sm" data-a="new" title="新对话">${icon('plus', 16)}</button>
       <button class="tb-round sm" data-a="close" title="关闭 (Ctrl+J)">${icon('close', 14)}</button>
     </div>

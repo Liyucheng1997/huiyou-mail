@@ -18,6 +18,9 @@ export const state = {
   current: null, // 正在阅读的邮件 key
   settings: {},
   collapsed: {}, // 侧栏折叠
+  // AI 整理：triaged = “今日”里的邮件（带整理结果），pending = 还没整理的封数，status = 进度
+  triage: { triaged: [], pending: 0, status: { state: 'idle', ready: false, days: 3 } },
+  aiOpen: { promo: false, done: false }, // “今日”里默认收起的两组
 };
 
 export const api = window.api;
@@ -42,13 +45,37 @@ export function inboxOf(accountId) {
   return f ? f.path : 'INBOX';
 }
 
+// ---------- AI 整理的分类 ----------
+export const CATS = [
+  { id: 'reply', label: '需要回复', short: '待回复', icon: 'reply' },
+  { id: 'todo', label: '需要处理', short: '待处理', icon: 'todo' },
+  { id: 'info', label: '知道就行', short: '通知', icon: 'info' },
+  { id: 'promo', label: '广告推广', short: '广告', icon: 'megaphone' },
+];
+export const catOf = (id) => CATS.find((c) => c.id === id) || CATS[2];
+// 已处理：自己点了“已处理”，或者要回复的那封已经回了
+export const aiDone = (m) => !!m.ai && (m.ai.done || (m.ai.category === 'reply' && m.answered));
+const PRI = { high: 0, normal: 1, low: 2 };
+// 把“今日”的邮件按 需要回复 / 需要处理 / 知道就行 / 广告 / 已处理 分组；组内先急后缓、先新后旧
+export function aiGroups(list = state.triage.triaged) {
+  const groups = { reply: [], todo: [], info: [], promo: [], done: [] };
+  for (const m of list) if (m.ai) groups[aiDone(m) ? 'done' : m.ai.category in groups ? m.ai.category : 'info'].push(m);
+  for (const [id, g] of Object.entries(groups)) {
+    g.sort((a, b) => (id === 'reply' || id === 'todo' ? (PRI[a.ai.priority] ?? 1) - (PRI[b.ai.priority] ?? 1) : 0) || b.date - a.date);
+  }
+  return groups;
+}
+export const AI_ORDER = ['reply', 'todo', 'info', 'promo', 'done'];
+
 export function viewTitle(view = state.view) {
+  if (view.type === 'ai') return '今日';
   if (view.type === 'unified') return { inbox: '全部收件箱', unread: '未读', flagged: '星标邮件' }[view.kind];
   const f = folderOf(view.accountId, view.path);
   return f ? f.name : view.path;
 }
 
 export function viewSubtitle(view = state.view) {
+  if (view.type === 'ai') return `最近 ${state.triage.status.days || 3} 天 · AI 已读 ${state.triage.triaged.length} 封`;
   if (view.type === 'unified') return state.accounts.length > 1 ? `${state.accounts.length} 个邮箱` : state.accounts[0]?.email || '';
   return accountById(view.accountId)?.email || '';
 }
@@ -57,8 +84,14 @@ export const sameView = (a, b) => a.type === b.type && a.kind === b.kind && a.ac
 
 // 当前列表里能看到的邮件（应用了未读筛选和本地搜索）
 export function visibleMessages() {
+  if (state.view.type === 'ai' && !state.serverResults) {
+    // 和列表里画的顺序一致；收起的组不算
+    const g = aiViewGroups();
+    return AI_ORDER.filter(aiGroupOpen).flatMap((id) => g[id]);
+  }
   let list = state.serverResults || state.messages;
-  if (state.filter === 'unread') list = list.filter((m) => !m.seen);
+  // 正在看的那封留在“未读”里，不然一点开它就从列表里消失了
+  if (state.filter === 'unread') list = list.filter((m) => !m.seen || msgKey(m) === state.current);
   const q = state.query.trim().toLowerCase();
   if (q && !state.serverResults) {
     list = list.filter((m) =>
@@ -67,6 +100,16 @@ export function visibleMessages() {
   }
   return list;
 }
+
+// “今日”列表里的分组（应用了搜索）
+export function aiViewGroups() {
+  let list = state.messages.filter((m) => m.ai);
+  const q = state.query.trim().toLowerCase();
+  if (q) list = list.filter((m) => [m.subject, m.snippet, m.ai.summary, m.from.name, m.from.address].join(' ').toLowerCase().includes(q));
+  return aiGroups(list);
+}
+// 广告和已处理默认收起；搜索时全部展开
+export const aiGroupOpen = (id) => !!state.query.trim() || !(id in state.aiOpen) || state.aiOpen[id];
 
 export function findMessage(key) {
   return (state.serverResults || []).find((m) => msgKey(m) === key) || state.messages.find((m) => msgKey(m) === key) || null;
@@ -84,11 +127,39 @@ export async function loadFolders(accountId) {
   bus.emit('folders', accountId);
 }
 
+// “今日”的数据：侧栏的数字、阅读区的概览、列表都用它
+let triageSeq = 0;
+export async function refreshTriage() {
+  const seq = ++triageSeq;
+  let res;
+  try {
+    res = await api.triage.list();
+  } catch {
+    return state.triage;
+  }
+  if (seq !== triageSeq) return state.triage;
+  state.triage = { triaged: res.messages, pending: res.pending, status: res.status };
+  bus.emit('triage');
+  return state.triage;
+}
+
 let loadSeq = 0;
 export async function loadMessages({ keepSelection = true } = {}) {
   const seq = ++loadSeq;
-  const res = await api.mail.messages(state.view);
+  const view = state.view;
+  let res;
+  if (view.type === 'ai') {
+    const t = await refreshTriage();
+    res = { messages: t.triaged, complete: true, total: t.triaged.length, unread: t.triaged.filter((m) => !m.seen).length };
+  } else {
+    res = await api.mail.messages(view);
+  }
   if (seq !== loadSeq) return;
+  // “未读”视图：正在看的那封刚被标成已读，留在原位，等离开它再消失
+  if (view.type === 'unified' && view.kind === 'unread' && state.current && !res.messages.some((m) => msgKey(m) === state.current)) {
+    const cur = state.messages.find((m) => msgKey(m) === state.current);
+    if (cur) res.messages = [...res.messages, cur].sort((a, b) => b.date - a.date);
+  }
   state.messages = res.messages;
   state.meta = { complete: res.complete, total: res.total, unread: res.unread };
   if (!keepSelection) state.selected.clear();
@@ -111,6 +182,7 @@ export async function setView(view) {
   state.serverResults = null;
   state.selected.clear();
   state.current = null;
+  if (view.type === 'ai') state.messages = state.triage.triaged; // 先用手头的画出来，下面再刷新
   bus.emit('view');
   bus.emit('reader');
   api.state.set({ view });
@@ -167,6 +239,7 @@ function groups(msgs) {
 
 // 本地先改，界面立刻响应
 function patchLocal(msgs, patch) {
+  loadSeq++; // 正在路上的旧列表作废，免得它回来把刚改的盖掉
   const keys = new Set(msgs.map(msgKey));
   const apply = (m) => (keys.has(msgKey(m)) ? Object.assign(m, patch) : m);
   state.messages.forEach(apply);
@@ -175,6 +248,7 @@ function patchLocal(msgs, patch) {
 }
 
 function removeLocal(msgs) {
+  loadSeq++;
   const keys = new Set(msgs.map(msgKey));
   const list = visibleMessages().map(msgKey);
   // 删除后自动选中下一封
@@ -186,6 +260,10 @@ function removeLocal(msgs) {
   }
   state.messages = state.messages.filter((m) => !keys.has(msgKey(m)));
   if (state.serverResults) state.serverResults = state.serverResults.filter((m) => !keys.has(msgKey(m)));
+  if (state.triage.triaged.some((m) => keys.has(msgKey(m)))) {
+    state.triage.triaged = state.triage.triaged.filter((m) => !keys.has(msgKey(m)));
+    bus.emit('triage');
+  }
   for (const k of keys) state.selected.delete(k);
   bus.emit('messages');
   if (next) select(next);
@@ -201,8 +279,9 @@ async function run(msgs, fn, okText) {
     if (okText) toast(okText, 'success');
   } catch (err) {
     toast(err.message, 'error', 4000);
-    loadMessages();
   }
+  // 主进程那边已经是最终结果（成功了就是改好的，失败了已经改回去），以它为准再对一次
+  loadMessages();
   refreshUnread();
 }
 
@@ -245,6 +324,37 @@ export function move(msgs, dest) {
   if (!msgs.length) return;
   removeLocal(msgs);
   return run(msgs, (g) => api.mail.move({ ...g, dest }), '已移动');
+}
+
+// ---------- AI 整理 ----------
+// 改整理结果（已处理 / 换分类）：界面先变，再告诉主进程
+function patchAi(msgs, patch) {
+  const keys = new Set(msgs.filter((m) => m.ai).map((m) => m.ai.key));
+  const apply = (m) => {
+    if (m.ai && keys.has(m.ai.key)) m.ai = { ...m.ai, ...patch };
+  };
+  state.messages.forEach(apply);
+  state.triage.triaged.forEach(apply);
+  bus.emit('messages');
+  bus.emit('triage');
+  return [...keys];
+}
+
+export function markDone(msgs, done = true) {
+  const keys = patchAi(msgs, { done });
+  if (keys.length) api.triage.done({ keys, done });
+}
+
+export function setCategory(m, category) {
+  if (!m.ai) return;
+  const [key] = patchAi([m], { category, done: false });
+  api.triage.setCategory({ key, category });
+}
+
+export function runTriage() {
+  state.triage.status = { ...state.triage.status, state: 'running', error: '' };
+  bus.emit('triage');
+  return api.triage.run().catch((err) => toast(err.message, 'error', 4000));
 }
 
 export { parseKey };

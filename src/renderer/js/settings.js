@@ -11,7 +11,7 @@ const SECTIONS = [
   { id: 'general', label: '通用', icon: 'sliders' },
   { id: 'accounts', label: '邮箱账户', icon: 'user' },
   { id: 'signin', label: '登录方式', icon: 'shield' },
-  { id: 'ai', label: 'AI 助手', icon: 'sparkle' },
+  { id: 'ai', label: 'AI', icon: 'sparkle' },
   { id: 'storage', label: '存储', icon: 'database' },
   { id: 'about', label: '关于与更新', icon: 'info' },
 ];
@@ -81,7 +81,7 @@ function general(main) {
   main.appendChild(card2);
 
   const card3 = h('<div class="set-card"></div>');
-  card3.appendChild(row('打开邮件后标为已读', '', switchEl(s.markReadOnOpen !== false, (v) => save({ markReadOnOpen: v }))));
+  card3.appendChild(row('点开邮件就标为已读', '', switchEl(s.markReadOnOpen !== false, (v) => save({ markReadOnOpen: v }))));
   card3.appendChild(row('自动显示远程图片', '关闭时可防止发件人通过图片追踪你是否读过邮件', switchEl(s.loadRemoteImages, (v) => save({ loadRemoteImages: v }))));
   main.appendChild(card3);
 }
@@ -193,8 +193,22 @@ async function signin(main) {
 }
 
 async function ai(main, refresh) {
-  main.appendChild(pageHead('AI', 'AI 助手', '由你电脑上的 Claude Code 驱动，使用你自己的 Claude 订阅额度，模型 Claude Opus 5.5。邮件内容只发给 Claude，用来回答你的问题。'));
+  main.appendChild(pageHead('AI', '整理与问答', '由你电脑上的 Claude Code 驱动，使用你自己的 Claude 订阅额度，模型 Claude Opus 5.5。邮件内容只发给 Claude，用来整理邮件和回答你的问题。'));
   const st = await api.ai.status();
+
+  // 每日整理
+  main.appendChild(h('<div class="set-section-title first">每日整理</div>'));
+  const daily = h('<div class="set-card"></div>');
+  daily.appendChild(
+    row('自动整理新邮件', '打开汇邮和收到新邮件时，AI 把邮件读一遍：分成要回复、要处理、知道就行、广告，写好摘要和回复建议，放在“今日”里。AI 只读不改：不会删除、移动或发送任何邮件', switchEl(state.settings.aiAuto !== false, (v) => save({ aiAuto: v })))
+  );
+  const days = h(`<select class="input">${[1, 2, 3, 5, 7, 14].map((n) => `<option value="${n}" ${n === (Number(state.settings.aiDays) || 3) ? 'selected' : ''}>最近 ${n} 天</option>`).join('')}</select>`);
+  days.onchange = () => save({ aiDays: Number(days.value) });
+  daily.appendChild(row('整理范围', '“今日”里显示多久以内收到的邮件；范围越大，第一次整理越久、用的订阅额度越多', days));
+  daily.appendChild(row('连附件一起读', 'PDF、图片、Word、Excel、PowerPoint 和文本附件的内容也交给 AI 看（单个附件过大时会跳过）', switchEl(state.settings.aiAttachments !== false, (v) => save({ aiAttachments: v }))));
+  main.appendChild(daily);
+
+  main.appendChild(h('<div class="set-section-title">Claude</div>'));
   const card = h('<div class="set-card"></div>');
   const state1 = h(`<span class="oauth-badge"><span class="state-dot ${st.ready ? 'success' : 'warning'}"></span>${st.ready ? '已连接' : '没有找到'}</span>`);
   card.appendChild(row('Claude Code', st.ready ? st.path : '请先安装 Claude Code，并在终端运行 claude 登录', state1));
@@ -206,7 +220,7 @@ async function ai(main, refresh) {
   };
   card.appendChild(row('claude.exe 位置', '自动检测不到时，填 claude.exe 的完整路径', pathInput));
   card.appendChild(
-    row('思考深度', '越深越准，也更慢、更耗订阅额度；改了以后从下一次新对话开始生效', segmented([{ label: '快', value: 'low' }, { label: '标准', value: 'medium' }, { label: '深入', value: 'high' }], state.settings.aiEffort || 'medium', (v) => save({ aiEffort: v })))
+    row('对话的思考深度', '和 AI 对话时用；越深越准，也更慢、更耗订阅额度。改了以后从下一次新对话开始生效', segmented([{ label: '快', value: 'low' }, { label: '标准', value: 'medium' }, { label: '深入', value: 'high' }], state.settings.aiEffort || 'medium', (v) => save({ aiEffort: v })))
   );
   card.appendChild(row('自动翻译外语邮件', '打开英语、意大利语等外语邮件时，自动翻译成中文（会用到订阅额度）；关闭时只在正文上方提示', switchEl(!!state.settings.autoTranslate, (v) => save({ autoTranslate: v }))));
   main.appendChild(card);
@@ -214,7 +228,7 @@ async function ai(main, refresh) {
   main.appendChild(h('<div class="set-section-title">黑名单</div>'));
   const list = await api.blocklist.list();
   const card2 = h('<div class="set-card"></div>');
-  if (!list.length) card2.appendChild(h('<div class="set-empty muted">还没有拉黑任何发件人。可以在邮件上右键“拉黑”，或者让 AI 助手帮你清理。</div>'));
+  if (!list.length) card2.appendChild(h('<div class="set-empty muted">还没有拉黑任何发件人。可以在邮件上右键“拉黑”，或者在“问 AI”里让它帮你清理。</div>'));
   for (const b of list) {
     const el = h(`<div class="block-row"><div class="block-text"><div class="set-label">${escapeHtml(b.pattern)}</div><div class="set-desc">${escapeHtml(b.pattern.startsWith('@') ? '整个域名' : '这个地址')}${b.reason ? ' · ' + escapeHtml(b.reason) : ''}</div></div><button class="btn btn-sm">解除</button></div>`);
     el.querySelector('button').onclick = async () => {

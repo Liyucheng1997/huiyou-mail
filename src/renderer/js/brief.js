@@ -1,0 +1,208 @@
+// “今日”概览：在“今日”里没点开邮件时，阅读区显示 AI 整理好的结果——
+// 先是等你回复的（带拟好的回复），再是要处理的事，然后是知道就行的，广告只留一行。
+import { h, escapeHtml, displayName, initials, shortDate, msgKey, bus } from './util.js';
+import { icon } from './icons.js';
+import { state, aiGroups, select, markDone, trash, runTriage, accountById, findMessage } from './state.js';
+import { openCompose } from './compose.js';
+import { confirmDialog } from './ui.js';
+
+const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+function greeting() {
+  const hour = new Date().getHours();
+  if (hour < 5) return '夜深了';
+  if (hour < 11) return '早上好';
+  if (hour < 13) return '中午好';
+  if (hour < 18) return '下午好';
+  return '晚上好';
+}
+
+const accLabel = (m) => {
+  if (state.accounts.length < 2) return '';
+  const acc = accountById(m.accountId);
+  return acc ? acc.label || acc.email.split('@')[1] || '' : '';
+};
+const who = (m) => displayName(m.from) || '(未知发件人)';
+const markBlanks = (text) => escapeHtml(text).replace(/【[^】\n]{0,80}】/g, (x) => `<mark>${x}</mark>`);
+
+// 一句话说清今天的情况
+function lead(g, total, st) {
+  if (!state.accounts.length) return '添加邮箱后，AI 会在你每次打开时把新邮件读一遍，告诉你哪些要回、哪些要办、哪些看一眼就行。';
+  if (!total) {
+    if (st.state === 'running') return 'AI 正在读你的新邮件，读完会在这里告诉你哪些要回、哪些要办。';
+    if (!st.ready) return 'AI 整理需要你电脑上装有 Claude Code，并且已经登录。';
+    if (state.triage.pending) return `最近 ${st.days} 天有 ${state.triage.pending} 封邮件还没读。`;
+    return `最近 ${st.days} 天没有新邮件。`;
+  }
+  const need = [];
+  if (g.reply.length) need.push(`${g.reply.length} 封在等你回复`);
+  if (g.todo.length) need.push(`${g.todo.length} 件事要处理`);
+  const rest = [];
+  if (g.info.length) rest.push(`${g.info.length} 封知道就行`);
+  if (g.promo.length) rest.push(`${g.promo.length} 封广告已放到一边`);
+  const head = st.state === 'running' ? `AI 还在读最近 ${st.days} 天的邮件，已经读完 ${total} 封` : `最近 ${st.days} 天的 ${total} 封邮件 AI 都读过了`;
+  if (!need.length) return `${head}：没有要你回复或处理的${rest.length ? '，' + rest.join('，') : ''}。`;
+  return `${head}：${need.join('，')}${rest.length ? '；' + rest.join('，') : ''}。`;
+}
+
+function banner(st) {
+  // 正在读的进度在左边列表顶上和状态栏里，这里不重复
+  if (st.state === 'running' || !state.accounts.length) return '';
+  if (!st.ready) return `<div class="brief-banner"><div class="brief-banner-row"><span class="state-dot warning"></span><span>没有找到 Claude Code。安装后在终端运行 <code>claude</code> 登录，或者在设置里指定它的位置。</span><span class="flex"></span><button class="btn btn-sm" data-a="settings">去设置</button></div></div>`;
+  if (st.error) return `<div class="brief-banner"><div class="brief-banner-row"><span class="state-dot danger"></span><span>${escapeHtml(st.error)}</span><span class="flex"></span><button class="btn btn-sm" data-a="run">重试</button></div></div>`;
+  if (state.triage.pending) return `<div class="brief-banner"><div class="brief-banner-row"><span class="state-dot"></span><span>还有 ${state.triage.pending} 封邮件没读${st.auto ? '' : '（自动整理已关闭）'}</span><span class="flex"></span><button class="btn btn-sm btn-soft" data-a="run">${icon('sparkle', 13)}现在整理</button></div></div>`;
+  return '';
+}
+
+function meta(m, extra = []) {
+  const bits = [escapeHtml(who(m))];
+  const acc = accLabel(m);
+  if (acc) bits.push(escapeHtml(acc));
+  bits.push(shortDate(m.date));
+  return [...bits, ...extra].join('<span class="sep">·</span>');
+}
+
+function replyCard(m) {
+  const a = m.ai;
+  return `<div class="bcard" data-key="${escapeHtml(msgKey(m))}">
+    <div class="bcard-top">
+      <span class="avatar">${escapeHtml(initials(m.from))}</span>
+      <div class="bcard-who">
+        <div class="bcard-name">${escapeHtml(who(m))}${a.priority === 'high' ? '<span class="ai-meta warn"><span class="state-dot warning"></span>尽快</span>' : ''}</div>
+        <div class="bcard-sub">${escapeHtml(m.subject || '(无主题)')}</div>
+      </div>
+      <div class="bcard-date tabular">${accLabel(m) ? `${escapeHtml(accLabel(m))}<span class="sep">·</span>` : ''}${shortDate(m.date)}</div>
+    </div>
+    <div class="bcard-sum">${escapeHtml(a.summary)}</div>
+    ${a.points.length ? `<ul class="ai-card-points">${a.points.slice(0, 4).map((p) => `<li>${escapeHtml(p)}</li>`).join('')}</ul>` : ''}
+    ${a.reply ? `<div class="bcard-reply"><div class="bcard-reply-label">${icon('pen', 12)}建议回复</div><div class="bcard-reply-text">${markBlanks(a.reply)}</div></div>` : ''}
+    <div class="bcard-actions">
+      <button class="btn btn-sm btn-soft" data-a="reply">${icon('reply', 13)}${a.reply ? '用这段回复' : '回复'}</button>
+      <button class="btn btn-sm" data-a="open">看原邮件</button>
+      <span class="flex"></span>
+      <button class="btn btn-sm btn-quiet" data-a="done">${icon('check', 13)}已处理</button>
+    </div>
+  </div>`;
+}
+
+function todoRow(m) {
+  const a = m.ai;
+  const extra = [];
+  if (a.deadline) extra.push(`<span class="brow-due">${icon('clock', 12)}${escapeHtml(a.deadline)}</span>`);
+  return `<div class="brow todo" data-key="${escapeHtml(msgKey(m))}">
+    <button class="brow-check" data-a="done" title="标为已处理">${icon('check', 12)}</button>
+    <div class="brow-main">
+      <div class="brow-sum">${escapeHtml(a.summary)}${a.priority === 'high' ? '<span class="ai-meta warn"><span class="state-dot warning"></span>尽快</span>' : ''}</div>
+      <div class="brow-meta">${meta(m, extra)}</div>
+    </div>
+  </div>`;
+}
+
+function infoRow(m) {
+  return `<div class="brow" data-key="${escapeHtml(msgKey(m))}">
+    <span class="brow-dot"></span>
+    <div class="brow-main">
+      <div class="brow-sum">${escapeHtml(m.ai.summary)}</div>
+      <div class="brow-meta">${meta(m, m.ai.deadline ? [`<span class="brow-due">${icon('clock', 12)}${escapeHtml(m.ai.deadline)}</span>`] : [])}</div>
+    </div>
+  </div>`;
+}
+
+const section = (id, title, n, body) => `<section class="brief-sec" data-sec="${id}"><div class="brief-sec-title"><span>${title}</span><span class="tabular">${n}</span></div>${body}</section>`;
+
+export function renderBrief(root) {
+  const prev = root.querySelector('.brief');
+  const scroll = prev ? prev.scrollTop : 0;
+  const g = aiGroups();
+  const st = state.triage.status;
+  const total = state.triage.triaged.length;
+  const now = new Date();
+  const INFO_MAX = 12;
+
+  const stats = [
+    { id: 'reply', label: '等你回复', n: g.reply.length, hot: true },
+    { id: 'todo', label: '要处理', n: g.todo.length, hot: true },
+    { id: 'info', label: '知道就行', n: g.info.length },
+    { id: 'promo', label: '广告已放一边', n: g.promo.length },
+  ];
+  const senders = [...new Set(g.promo.map(who))];
+
+  const el = h(`<div class="brief"><div class="brief-inner">
+    <div class="brief-head">
+      <div class="kicker">${now.getMonth() + 1}月${now.getDate()}日 · ${WEEK[now.getDay()]}</div>
+      <h1 class="brief-title">${greeting()}</h1>
+      <div class="brief-lead">${escapeHtml(lead(g, total, st))}</div>
+      ${!state.accounts.length ? `<button class="btn btn-primary" data-a="add">${icon('plus', 15)}添加邮箱</button>` : ''}
+    </div>
+    ${banner(st)}
+    ${
+      total
+        ? `<div class="brief-stats">${stats
+            .map((s) => `<button class="stat ${s.hot && s.n ? 'hot' : ''} ${s.n ? '' : 'zero'}" data-a="jump" data-g="${s.id}"><span class="stat-n tabular">${s.n}</span><span class="stat-l">${s.label}</span></button>`)
+            .join('')}</div>`
+        : ''
+    }
+    ${g.reply.length ? section('reply', '等你回复', g.reply.length, `<div class="bcards">${g.reply.map(replyCard).join('')}</div>`) : ''}
+    ${g.todo.length ? section('todo', '要处理', g.todo.length, `<div class="brows">${g.todo.map(todoRow).join('')}</div>`) : ''}
+    ${
+      g.info.length
+        ? section(
+            'info',
+            '知道就行',
+            g.info.length,
+            `<div class="brows">${g.info.slice(0, INFO_MAX).map(infoRow).join('')}</div>${g.info.length > INFO_MAX ? `<div class="brief-more muted">还有 ${g.info.length - INFO_MAX} 封在左边的列表里</div>` : ''}`
+          )
+        : ''
+    }
+    ${
+      g.promo.length
+        ? `<section class="brief-sec" data-sec="promo"><div class="brief-promo">
+        <span class="brief-promo-ico">${icon('megaphone', 16)}</span>
+        <div class="brief-promo-text"><div>${g.promo.length} 封广告推广已放到一边</div><div class="muted">${escapeHtml(senders.slice(0, 4).join('、'))}${senders.length > 4 ? ' 等' : ''}</div></div>
+        <button class="btn btn-sm" data-a="show-promo">看一眼</button>
+        <button class="btn btn-sm" data-a="clean">全部移到已删除</button>
+      </div></section>`
+        : ''
+    }
+    ${g.done.length ? `<div class="brief-done muted">${icon('check', 13)}已处理 ${g.done.length} 封</div>` : ''}
+  </div></div>`);
+
+  el.onclick = async (e) => {
+    const b = e.target.closest('[data-a]');
+    const row = e.target.closest('[data-key]');
+    const m = row ? findMessage(row.dataset.key) || state.triage.triaged.find((x) => msgKey(x) === row.dataset.key) : null;
+    const act = b ? b.dataset.a : row ? 'open' : null;
+    if (!act) return;
+    if (act === 'run') return runTriage();
+    if (act === 'settings') return import('./settings.js').then((x) => x.openSettings('ai'));
+    if (act === 'add') return import('./account-dialog.js').then((x) => x.openAccountDialog());
+    if (act === 'jump') {
+      const sec = el.querySelector(`[data-sec="${b.dataset.g}"]`);
+      if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+    if (act === 'show-promo') {
+      state.aiOpen.promo = true;
+      bus.emit('messages');
+      requestAnimationFrame(() => document.querySelector('#list .ai-group[data-g="promo"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+      return;
+    }
+    if (act === 'clean') {
+      const list = aiGroups().promo;
+      const ok = await confirmDialog({ title: `把 ${list.length} 封广告邮件移到“已删除”？`, message: '之后还能在“已删除”里找回来。', okText: '移到已删除', danger: true });
+      if (ok) trash(list);
+      return;
+    }
+    if (!m) return;
+    if (act === 'done') return markDone([m], true);
+    if (act === 'reply') return openCompose({ mode: 'reply', source: m, prefill: m.ai.reply ? { body: m.ai.reply } : undefined });
+    if (act === 'open') {
+      if (m.ai.category === 'promo') state.aiOpen.promo = true;
+      return select(msgKey(m));
+    }
+  };
+
+  root.innerHTML = '';
+  root.appendChild(el);
+  el.scrollTop = scroll;
+}

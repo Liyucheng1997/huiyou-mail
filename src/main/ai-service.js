@@ -463,7 +463,7 @@ function answerApproval(requestId, ok) {
 // 启动 Claude Code 的公共参数：本机的 claude.exe、订阅登录、隔离的工作目录
 function runtime() {
   const exe = findClaude();
-  if (!exe && app.isPackaged) throw new Error('没有找到 Claude Code。请先安装 Claude Code 并在终端里运行 claude 登录，或在“设置 → AI 助手”里指定 claude.exe 的位置。');
+  if (!exe && app.isPackaged) throw new Error('没有找到 Claude Code。请先安装 Claude Code 并在终端里运行 claude 登录，或在“设置 → AI”里指定 claude.exe 的位置。');
   const cwd = path.join(app.getPath('userData'), 'ai');
   fs.mkdirSync(cwd, { recursive: true });
   const env = { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: `huiyou-mail/${app.getVersion()}` };
@@ -701,6 +701,14 @@ function cancelTranslate(requestId) {
 }
 
 module.exports = {
+  MODEL,
+  runtime,
+  friendlyAiError,
+  // 给别的模块（AI 整理）用同一份 SDK
+  async sdk() {
+    await loadSdk();
+    return sdk;
+  },
   translate,
   cancelTranslate,
   cachedTranslation,

@@ -3,9 +3,10 @@ import { $, h, escapeHtml, bus, shortDate, dayGroup, displayName, initials, msgK
 import { icon } from './icons.js';
 import {
   state, api, visibleMessages, viewTitle, viewSubtitle, select, selectedMessages, findMessage, loadMessages,
-  setFlags, toggleSeen, toggleFlag, trash, archive, spam, move, accountColorIndex, accountById, folderOf, syncView,
+  setFlags, toggleSeen, toggleFlag, trash, archive, spam, move, accountById, folderOf, syncView,
+  CATS, catOf, aiDone, aiViewGroups, aiGroupOpen, AI_ORDER, markDone, setCategory, runTriage,
 } from './state.js';
-import { showMenu, toast, segmented, choiceDialog } from './ui.js';
+import { showMenu, toast, segmented, choiceDialog, confirmDialog } from './ui.js';
 import { openCompose } from './compose.js';
 
 let root, scroller, header;
@@ -28,6 +29,10 @@ export function initList() {
   });
   bus.on('accounts', () => (renderHeader(), renderRows()));
   bus.on('folders', renderHeader);
+  bus.on('triage', () => {
+    if (state.view.type === 'ai') renderRows();
+  });
+  scroller.addEventListener('click', onGroupClick);
   bus.on('drop-to-folder', ({ accountId, path, keys }) => {
     const msgs = keys.map(findMessage).filter((m) => m && m.accountId === accountId && m.path !== path);
     if (msgs.length) move(msgs, path);
@@ -43,6 +48,8 @@ export function initList() {
   renderRows();
 }
 
+const isAiView = () => state.view.type === 'ai' && !state.serverResults;
+
 function renderHeader() {
   const title = state.serverResults ? '搜索结果' : viewTitle();
   const sub = state.serverResults ? `“${state.query}”· ${state.serverResults.length} 封` : viewSubtitle();
@@ -55,6 +62,11 @@ function renderHeader() {
     const clear = h(`<button class="btn btn-sm">清除搜索</button>`);
     clear.onclick = () => bus.emit('clear-search');
     tools.appendChild(clear);
+  } else if (isAiView()) {
+    const running = state.triage.status.state === 'running';
+    const btn = h(`<button class="tb-round sm ${running ? 'spinning' : ''}" title="${running ? '停止' : '让 AI 现在整理新邮件'}">${icon('refresh', 16)}</button>`);
+    btn.onclick = () => (running ? api.triage.stop() : runTriage());
+    tools.appendChild(btn);
   } else {
     tools.appendChild(
       segmented(
@@ -80,26 +92,33 @@ function emptyState() {
   return `<div class="empty">${icon('inbox', 34)}<div>这里没有邮件</div></div>`;
 }
 
+// 多个邮箱汇在一起看时，用文字标出这封是哪个邮箱的
+function accTag(m) {
+  if (state.accounts.length < 2 || (state.view.type === 'folder' && !state.serverResults)) return '';
+  const acc = accountById(m.accountId);
+  return acc ? `<span class="mrow-acc" title="${escapeHtml(acc.email)}">${escapeHtml(acc.label || acc.email.split('@')[1] || '')}</span>` : '';
+}
+
 function rowHtml(m) {
   const key = msgKey(m);
-  const unified = (state.view.type === 'unified' || !!state.serverResults) && state.accounts.length > 1;
   const sentFolder = ['\\Sent', '\\Drafts'].includes(folderOf(m.accountId, m.path)?.specialUse);
   const who = sentFolder ? (m.to || []).map(displayName).join('、') || '(无收件人)' : displayName(m.from) || '(未知发件人)';
   const avatarOf = sentFolder ? (m.to || [])[0] : m.from;
-  const acc = accountById(m.accountId);
+  // AI 认为还等着你的（要回复 / 要处理），在普通列表里也标出来
+  const waiting = m.ai && !aiDone(m) && (m.ai.category === 'reply' || m.ai.category === 'todo');
   return `<div class="mrow ${m.seen ? '' : 'unread'} ${state.selected.has(key) ? 'selected' : ''}" data-key="${escapeHtml(key)}" draggable="true">
     <span class="mrow-dot"></span>
-    <span class="avatar">${escapeHtml(initials(avatarOf))}${
-      unified && acc ? `<span class="avatar-acc acc-c${accountColorIndex(m.accountId)}" title="${escapeHtml(acc.email)}"></span>` : ''
-    }</span>
+    <span class="avatar">${escapeHtml(initials(avatarOf))}</span>
     <div class="mrow-main">
       <div class="mrow-line1">
         <span class="mrow-from">${m.draft ? '<span class="tag-draft">草稿</span>' : ''}${escapeHtml(who)}</span>
         ${m.attachments ? `<span class="mrow-clip">${icon('clip', 13)}</span>` : ''}
         ${m.answered ? `<span class="mrow-clip" title="已回复">${icon('reply', 13)}</span>` : ''}
+        ${accTag(m)}
         <span class="mrow-date tabular">${shortDate(m.date)}</span>
       </div>
       <div class="mrow-line2">
+        ${waiting ? `<span class="ai-tag" title="${escapeHtml(m.ai.summary)}">${catOf(m.ai.category).short}</span>` : ''}
         <span class="mrow-subject">${escapeHtml(m.subject || '(无主题)')}</span>
         <button class="mrow-star ${m.flagged ? 'on' : ''}" data-a="star" title="星标">${icon('star', 14)}</button>
       </div>
@@ -113,9 +132,97 @@ function rowHtml(m) {
   </div>`;
 }
 
+// ---------- “今日”：按 AI 的分类分组，每行是 AI 写的一句摘要 ----------
+function aiRowHtml(m) {
+  const key = msgKey(m);
+  const a = m.ai;
+  const done = aiDone(m);
+  const meta = [];
+  if (a.risk) meta.push(`<span class="ai-meta danger"><span class="state-dot danger"></span>疑似钓鱼</span>`);
+  if (!done && a.priority === 'high' && !a.risk) meta.push(`<span class="ai-meta warn"><span class="state-dot warning"></span>尽快</span>`);
+  if (a.deadline) meta.push(`<span class="ai-meta due">${icon('clock', 12)}${escapeHtml(a.deadline)}</span>`);
+  return `<div class="mrow airow ${m.seen ? '' : 'unread'} ${done ? 'done' : ''} ${state.selected.has(key) ? 'selected' : ''}" data-key="${escapeHtml(key)}" draggable="true">
+    <span class="mrow-dot"></span>
+    <span class="avatar">${escapeHtml(initials(m.from))}</span>
+    <div class="mrow-main">
+      <div class="mrow-line1">
+        <span class="mrow-from">${escapeHtml(displayName(m.from) || '(未知发件人)')}</span>
+        ${m.attachments ? `<span class="mrow-clip">${icon('clip', 13)}</span>` : ''}
+        ${accTag(m)}
+        <span class="mrow-date tabular">${shortDate(m.date)}</span>
+      </div>
+      <div class="airow-sum">${escapeHtml(a.summary || m.subject || '')}</div>
+      ${meta.length ? `<div class="airow-meta">${meta.join('')}</div>` : ''}
+    </div>
+    <div class="mrow-actions">
+      <button class="icon-btn" data-a="done" title="${done ? '恢复为未处理' : '标为已处理'}">${icon(done ? 'undo' : 'check', 15)}</button>
+      <button class="icon-btn" data-a="archive" title="归档 (E)">${icon('archive', 15)}</button>
+      <button class="icon-btn" data-a="trash" title="删除 (Delete)">${icon('trash', 15)}</button>
+    </div>
+  </div>`;
+}
+
+const GROUP_LABEL = { ...Object.fromEntries(CATS.map((c) => [c.id, c.label])), done: '已处理' };
+
+// 列表顶上的进度条：AI 正在读（读完一批，下面就多出几封）。出错、没读完这些提示放在概览页上
+function aiStrip() {
+  const st = state.triage.status;
+  if (st.state !== 'running') return '';
+  const pct = st.total ? Math.round((st.done / st.total) * 100) : 0;
+  return `<div class="ai-strip"><div class="ai-strip-row"><span class="mini-spin"></span><span>AI 正在读新邮件</span><span class="flex"></span><span class="tabular muted">${st.done} / ${st.total}</span></div><div class="ai-bar"><i style="width:${pct}%"></i></div></div>`;
+}
+
+function renderAiRows() {
+  const g = aiViewGroups();
+  const total = AI_ORDER.reduce((n, id) => n + g[id].length, 0);
+  const top = scroller.scrollTop;
+  const parts = [aiStrip()];
+  if (!total) {
+    const st = state.triage.status;
+    if (!state.accounts.length) parts.push(emptyState());
+    else if (state.query) parts.push(`<div class="empty">${icon('search', 34)}<div>没有找到匹配的邮件</div></div>`);
+    else if (st.state === 'running') parts.push(`<div class="empty">${icon('sparkle', 34)}<div>AI 正在读你的新邮件</div><div class="empty-sub">读完会按“要回复、要处理、知道就行、广告”分好</div></div>`);
+    else if (!state.triage.pending) parts.push(`<div class="empty">${icon('check', 34)}<div>最近 ${st.days || 3} 天没有新邮件</div></div>`);
+    else parts.push(`<div class="empty">${icon('sparkle', 34)}<div>${state.triage.pending} 封新邮件还没整理</div></div>`);
+  }
+  for (const id of AI_ORDER) {
+    const list = g[id];
+    if (!list.length) continue;
+    const foldable = id in state.aiOpen;
+    const open = aiGroupOpen(id);
+    parts.push(`<div class="list-group ai-group ${foldable ? 'foldable' : ''} ${open ? 'open' : ''}" data-g="${id}">
+      ${foldable ? icon('chevron', 13, 'ai-group-chev') : ''}<span>${GROUP_LABEL[id]}</span><span class="ai-group-n tabular">${list.length}</span><span class="flex"></span>
+      ${id === 'promo' ? `<button class="link-btn" data-a="clean">全部移到已删除</button>` : ''}
+    </div>`);
+    if (open) for (const m of list) parts.push(aiRowHtml(m));
+  }
+  scroller.innerHTML = parts.join('');
+  scroller.scrollTop = top;
+  const add = scroller.querySelector('[data-a=add]');
+  if (add) add.onclick = () => import('./account-dialog.js').then((m) => m.openAccountDialog());
+}
+
+async function onGroupClick(e) {
+  const a = e.target.closest('[data-a]')?.dataset.a;
+  const head = e.target.closest('.ai-group');
+  if (!head) return;
+  const id = head.dataset.g;
+  if (a === 'clean') {
+    const list = aiViewGroups().promo;
+    const ok = await confirmDialog({ title: `把 ${list.length} 封广告邮件移到“已删除”？`, message: '之后还能在“已删除”里找回来。', okText: '移到已删除', danger: true });
+    if (ok) trash(list);
+    return;
+  }
+  if (id in state.aiOpen) {
+    state.aiOpen[id] = !state.aiOpen[id];
+    renderRows();
+  }
+}
+
 function renderRows() {
   if (!scroller) return;
   renderHeader();
+  if (isAiView()) return renderAiRows();
   const list = visibleMessages();
   const top = scroller.scrollTop;
   if (!list.length) {
@@ -178,6 +285,7 @@ document.addEventListener('click', (e) => {
     if (action === 'archive') archive([m]);
     if (action === 'trash') trash([m]);
     if (action === 'seen') toggleSeen([m]);
+    if (action === 'done') markDone([m], !aiDone(m));
     return;
   }
   select(key, { additive: e.ctrlKey || e.metaKey, range: e.shiftKey });
@@ -227,6 +335,18 @@ export function messageMenu(msgs) {
   }
   const anyUnread = msgs.some((m) => !m.seen);
   const anyUnflagged = msgs.some((m) => !m.flagged);
+  // AI 整理：标已处理、改分类；没整理过的可以单独让 AI 读
+  const withAi = msgs.filter((m) => m.ai);
+  if (withAi.length) {
+    const allDone = withAi.every(aiDone);
+    items.push({ label: allDone ? '恢复为未处理' : '标为已处理', icon: allDone ? 'undo' : 'check', onClick: () => markDone(withAi, !allDone) });
+  }
+  if (one && one.ai) {
+    items.push({ label: 'AI 分类', icon: 'sparkle', submenu: CATS.map((c) => ({ label: c.label, checked: one.ai.category === c.id, onClick: () => setCategory(one, c.id) })) });
+  } else if (one && !one.draft) {
+    items.push({ label: '让 AI 读这封邮件', icon: 'sparkle', onClick: () => analyze(one) });
+  }
+  if (withAi.length || (one && !one.draft)) items.push('sep');
   items.push(
     { label: anyUnread ? '标为已读' : '标为未读', icon: anyUnread ? 'mailOpen' : 'mail', shortcut: 'U', onClick: () => setFlags(msgs, { seen: anyUnread }) },
     { label: anyUnflagged ? '加星标' : '取消星标', icon: 'star', shortcut: 'S', onClick: () => setFlags(msgs, { flagged: anyUnflagged }) },
@@ -246,13 +366,25 @@ export function messageMenu(msgs) {
   return items;
 }
 
+// 单独让 AI 读一封（任何文件夹里的都行）
+export async function analyze(m) {
+  toast('AI 正在读这封邮件…');
+  try {
+    await api.triage.one({ accountId: m.accountId, path: m.path, uid: m.uid });
+    await loadMessages();
+    bus.emit('reader');
+  } catch (err) {
+    toast(err.message, 'error', 5000);
+  }
+}
+
 // 拉黑发件人：以后他们的新邮件自动进“已删除”；可选把现有的也删掉
 async function blockSenders(msgs) {
   const senders = [...new Set(msgs.map((m) => (m.from.address || '').toLowerCase()).filter(Boolean))];
   if (!senders.length) return;
   const choice = await choiceDialog({
     title: `拉黑 ${senders.length === 1 ? senders[0] : senders.length + ' 个发件人'}？`,
-    message: '以后他们发来的新邮件会自动移到“已删除”。可以在“设置 → AI 助手”里解除。',
+    message: '以后他们发来的新邮件会自动移到“已删除”。可以在“设置 → AI”里解除。',
     buttons: [
       { label: '拉黑，并删除这些邮件', value: 'both', danger: true },
       { label: '只拉黑', value: 'block' },

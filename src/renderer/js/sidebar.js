@@ -1,17 +1,18 @@
-// 侧栏：智能邮箱（全部收件箱 / 未读 / 星标）+ 每个账户的文件夹
+// 侧栏：写邮件、今日（AI 整理）、全部收件箱 / 未读 / 星标，下面是每个邮箱（点开才显示它的文件夹）
 import { $, h, escapeHtml, bus, relTime } from './util.js';
 import { icon, folderIcon } from './icons.js';
-import { state, api, setView, sameView, accountColorIndex, loadFolders } from './state.js';
+import { state, api, setView, sameView, accountColorIndex, loadFolders, aiGroups, inboxOf } from './state.js';
 import { showMenu, toast, promptDialog } from './ui.js';
 import { openAccountDialog } from './account-dialog.js';
 import { openSettings } from './settings.js';
+import { openCompose } from './compose.js';
 
 const MAIN_SPECIAL = ['\\Inbox', '\\Drafts', '\\Sent', '\\Archive', '\\Junk', '\\Trash'];
 let root;
 
 export function initSidebar() {
   root = $('#sidebar');
-  ['accounts', 'folders', 'unread', 'view', 'status'].forEach((ev) => bus.on(ev, render));
+  ['accounts', 'folders', 'unread', 'view', 'status', 'triage'].forEach((ev) => bus.on(ev, render));
   render();
 }
 
@@ -33,8 +34,20 @@ function render() {
   const box = h('<div class="sidebar-scroll"></div>');
   root.appendChild(box);
 
+  const compose = h(`<button class="btn btn-primary side-compose" title="写邮件 (Ctrl+N)">${icon('pen', 16)}写邮件</button>`);
+  compose.onclick = () => openCompose({ mode: 'new' });
+  box.appendChild(compose);
+
+  // 今日：还等着你的事（要回复 + 要处理）
+  const g = aiGroups();
+  const waiting = g.reply.length + g.todo.length;
+  const running = state.triage.status.state === 'running';
+  const today = navItem({ label: '今日', iconName: 'sparkle', active: state.view.type === 'ai', n: waiting, cls: 'nav-today' });
+  if (running) today.appendChild(h('<span class="mini-spin"></span>'));
+  today.onclick = () => setView({ type: 'ai' });
+  box.appendChild(today);
+
   const totalUnread = Object.values(state.unread).reduce((a, b) => a + b, 0);
-  box.appendChild(h('<div class="nav-group-title">智能邮箱</div>'));
   const smart = [
     { kind: 'inbox', label: '全部收件箱', iconName: 'inboxes', n: totalUnread },
     { kind: 'unread', label: '未读', iconName: 'dot', n: 0 },
@@ -47,6 +60,7 @@ function render() {
     box.appendChild(el);
   }
 
+  if (state.accounts.length) box.appendChild(h('<div class="nav-group-title">邮箱</div>'));
   for (const acc of state.accounts) box.appendChild(accountSection(acc));
 
   if (!state.accounts.length) {
@@ -54,9 +68,11 @@ function render() {
   }
 
   const footer = h(`<div class="sidebar-footer">
-    <button class="btn btn-ghost btn-sm add-account">${icon('plus', 15)}添加邮箱</button>
+    <button class="nav-item add-account">${icon('plus', 17)}<span class="nav-label">添加邮箱</span></button>
+    <button class="nav-item open-settings">${icon('gear', 17)}<span class="nav-label">设置</span></button>
   </div>`);
   footer.querySelector('.add-account').onclick = () => openAccountDialog();
+  footer.querySelector('.open-settings').onclick = () => openSettings();
   root.appendChild(footer);
   box.scrollTop = top;
 }
@@ -64,22 +80,33 @@ function render() {
 function accountSection(acc) {
   const folders = state.folders[acc.id] || [];
   const st = state.status[acc.id] || {};
-  const collapsed = !!state.collapsed[acc.id];
+  // 默认只有正在看的那个邮箱展开（只有一个邮箱时一直展开），其余收成一行，侧栏才不会一长串重复的文件夹
+  const inView = state.view.type === 'folder' && state.view.accountId === acc.id;
+  const collapsed = acc.id in state.collapsed ? !!state.collapsed[acc.id] : !(inView || state.accounts.length === 1 || st.state === 'error');
+  const inboxUnread = state.unread[acc.id] || 0;
   const sec = h(`<div class="nav-account ${collapsed ? 'collapsed' : ''}">
-    <div class="nav-account-head" title="${escapeHtml(acc.email)}">
+    <div class="nav-account-head ${collapsed && inView ? 'active' : ''}" title="${escapeHtml(acc.email)}">
       <span class="acc-badge acc-c${accountColorIndex(acc.id)}">${escapeHtml(([...(acc.label || acc.name || acc.email)][0] || '?').toUpperCase())}</span>
       <span class="nav-account-name">${escapeHtml(acc.label || acc.email)}</span>
       <span class="nav-account-state">${
         st.state === 'syncing' ? '<span class="mini-spin"></span>' : st.state === 'error' ? '<span class="state-dot danger"></span>' : ''
       }</span>
-      <span class="nav-chevron">${icon('chevronDown', 14)}</span>
+      ${collapsed ? count(inboxUnread) : ''}
+      <button class="nav-chevron" title="${collapsed ? '展开文件夹' : '收起'}">${icon('chevronDown', 14)}</button>
     </div>
     <div class="nav-account-body"></div>
   </div>`);
   const head = sec.querySelector('.nav-account-head');
-  head.onclick = () => {
-    state.collapsed[acc.id] = !collapsed;
-    render();
+  // 点邮箱名：展开并打开它的收件箱；点箭头：只展开 / 收起
+  head.onclick = (e) => {
+    if (e.target.closest('.nav-chevron') || !collapsed) {
+      state.collapsed[acc.id] = !collapsed;
+      return render();
+    }
+    state.collapsed = { [acc.id]: false }; // 其他邮箱回到默认（收起）
+    const view = { type: 'folder', accountId: acc.id, path: inboxOf(acc.id) };
+    if (sameView(view, state.view)) render();
+    else setView(view);
   };
   head.oncontextmenu = (e) => {
     e.preventDefault();
@@ -178,6 +205,8 @@ async function createFolder(acc) {
 export function statusText() {
   const list = Object.entries(state.status);
   if (list.some(([, s]) => s.state === 'syncing')) return { text: '正在收信…', busy: true };
+  const t = state.triage.status;
+  if (t.state === 'running') return { text: `AI 正在读新邮件 · ${t.done} / ${t.total}`, busy: true };
   const errors = list.filter(([, s]) => s.state === 'error');
   if (errors.length) return { text: `${errors.length} 个邮箱同步失败`, error: true };
   const last = Math.max(0, ...list.map(([, s]) => s.lastSync || 0));
