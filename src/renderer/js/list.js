@@ -1,5 +1,6 @@
 // 邮件列表：按日期分组，未读蓝点、星标、附件、账户标记；支持多选、右键菜单、拖到文件夹
 import { $, h, escapeHtml, bus, shortDate, dayGroup, displayName, initials, msgKey } from './util.js';
+import { attachmentBadge } from './attachments.js';
 import { icon } from './icons.js';
 import {
   state, api, visibleMessages, viewTitle, viewSubtitle, select, selectedMessages, findMessage, loadMessages,
@@ -136,7 +137,7 @@ function rowHtml(m) {
     <div class="mrow-main">
       <div class="mrow-line1">
         <span class="mrow-from">${m.draft ? '<span class="tag-draft">草稿</span>' : ''}${escapeHtml(who)}</span>
-        ${m.attachments ? `<span class="mrow-clip">${icon('clip', 13)}</span>` : ''}
+        ${attachmentBadge(m)}
         ${m.answered ? `<span class="mrow-clip" title="已回复">${icon('reply', 13)}</span>` : ''}
         ${accTag(m)}
         <span class="mrow-date tabular">${shortDate(m.date)}</span>
@@ -171,7 +172,7 @@ function aiRowHtml(m) {
     <div class="mrow-main">
       <div class="mrow-line1">
         <span class="mrow-from">${escapeHtml(displayName(m.from) || '(未知发件人)')}</span>
-        ${m.attachments ? `<span class="mrow-clip">${icon('clip', 13)}</span>` : ''}
+        ${attachmentBadge(m)}
         ${accTag(m)}
         <span class="mrow-date tabular">${shortDate(m.date)}</span>
       </div>
@@ -246,6 +247,8 @@ async function onGroupClick(e) {
 function renderRows() {
   if (!scroller) return;
   renderHeader();
+  // 搜索和分组浏览时保留列表，读信或多选时仍使用原有三栏。
+  root.classList.toggle('show-with-brief', state.briefList || !!state.query.trim());
   if (isAiView()) return renderAiRows();
   const list = visibleMessages();
   const top = scroller.scrollTop;

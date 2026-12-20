@@ -49,8 +49,8 @@ function onStatus(s) {
   if (s.state === 'downloaded' && (s.manual || prompted !== s.version)) {
     prompted = s.version;
     return showNotice({
-      title: `汇邮 ${s.version} 已下载`,
-      message: '重启即可完成更新。选择“稍后”也没关系，下次退出汇邮时会自动安装。',
+      title: `驿站 ${s.version} 已下载`,
+      message: '重启即可完成更新。选择“稍后”也没关系，下次退出驿站时会自动安装。',
       notes: s.notes,
       okText: '立即重启',
       onOk: restartToUpdate,

@@ -1,16 +1,17 @@
 // 阅读区：工具栏、邮件头、正文（沙箱 iframe，默认拦截远程图片）、附件
-import { $, h, escapeHtml, bus, longDate, displayName, initials, fmtSize, msgKey } from './util.js';
+import { $, h, escapeHtml, bus, longDate, displayName, initials, msgKey } from './util.js';
 import { icon } from './icons.js';
 import { state, api, findMessage, selectedMessages, setFlags, toggleSeen, toggleFlag, trash, archive, spam, move, folderOf, accountById, accountColorIndex, CATS, catOf, aiDone, markDone, setCategory } from './state.js';
 import { toast, menuAt } from './ui.js';
 import { openCompose } from './compose.js';
 import { messageMenu, analyze } from './list.js';
 import { renderBrief } from './brief.js';
+import { attachmentBadge, attachmentsEl, historyFiles, conversation } from './attachments.js';
 import { attachTranslator } from './translate.js';
 
 let root;
 let loadSeq = 0;
-export const opened = { message: null }; // 当前打开的完整邮件（给回复/转发用）
+export const opened = { message: null, thread: null }; // 当前打开的完整邮件（给回复/转发用）
 const allowImages = new Set(); // 本次运行中允许显示远程图片的邮件
 let shownKey = null; // 阅读区现在显示的是哪一封
 let translator = null; // 当前邮件的翻译栏
@@ -40,6 +41,7 @@ async function render() {
   translator = null;
   const seq = ++loadSeq;
   opened.message = null;
+  opened.thread = null;
   const isNew = state.current !== shownKey; // 刚点开的，还是同一封重画
   shownKey = state.selected.size > 1 ? null : state.current;
   if (state.selected.size > 1) return renderMulti();
@@ -79,7 +81,9 @@ async function render() {
   opened.message = { ...msg, summary };
   loading.remove();
   body.querySelector('.reader-head').replaceWith(headerEl(summary, msg));
-  if (msg.attachments.length) body.appendChild(attachmentsEl(msg));
+  const files = h('<div class="reader-files"></div>');
+  body.querySelector('.reader-head').after(files);
+  if (msg.attachments.length) files.appendChild(attachmentsEl(msg));
   // 正文放在一个固定的容器里：“显示图片”会替换里面的元素，翻译栏切换原文 / 译文时只管这个容器
   const original = h('<div class="original"></div>');
   original.appendChild(contentEl(msg));
@@ -87,15 +91,24 @@ async function render() {
   body.appendChild(translator.bar);
   body.appendChild(translator.view);
   body.appendChild(original);
-  loadThread(summary, body, seq);
+  opened.thread = conversation(msg);
+  loadThread(opened.thread, body, seq);
 }
 
 // 会话：同一个对话里的其他邮件（包括自己的回复），按时间排在正文下面
-async function loadThread(summary, body, seq) {
+async function loadThread(thread, body, seq) {
   let list;
   try {
-    list = await api.mail.thread({ accountId: summary.accountId, path: summary.path, uid: summary.uid });
+    list = await thread;
   } catch {
+    if (seq !== loadSeq) return;
+    const retry = h('<button class="thread-hint">往来邮件读取失败，点击重试</button>');
+    retry.onclick = () => {
+      retry.remove();
+      opened.thread = conversation(opened.message);
+      loadThread(opened.thread, body, seq);
+    };
+    body.querySelector('.reader-files').appendChild(retry);
     return;
   }
   if (seq !== loadSeq || !list || list.length < 2) return;
@@ -103,8 +116,10 @@ async function loadThread(summary, body, seq) {
   const hint = h(`<button class="thread-hint">${icon('mails', 14)}<span>这个对话共 ${list.length} 封邮件${mine ? `，其中 ${mine} 封是你的回复` : ''}</span>${icon('chevronDown', 13)}</button>`);
   const sec = h(`<div class="thread"><div class="thread-title">${icon('mails', 15)}<span>对话 · ${list.length} 封</span></div></div>`);
   hint.onclick = () => sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  const head = body.querySelector('.reader-head');
-  if (head) head.after(hint);
+  const files = body.querySelector('.reader-files');
+  files.appendChild(hint);
+  const past = historyFiles(list);
+  if (past) files.appendChild(past);
   for (const m of list) sec.appendChild(threadItem(m));
   body.appendChild(sec);
 }
@@ -118,7 +133,7 @@ function threadItem(m) {
       <div class="titem-text">
         <div class="titem-line"><span class="titem-name">${escapeHtml(m.self ? '我' : displayName(m.from) || '(未知发件人)')}</span>${
           m.current ? '<span class="titem-tag">正在查看</span>' : ''
-        }<span class="titem-date tabular">${escapeHtml(longDate(m.date))}</span></div>
+        }${attachmentBadge(m)}<span class="titem-date tabular">${escapeHtml(longDate(m.date))}</span></div>
         <div class="titem-snippet">${escapeHtml(m.self ? `发给 ${names(m.to)}${m.snippet ? '：' + m.snippet : ''}` : m.snippet || m.subject || '')}</div>
       </div>
     </div>
@@ -137,6 +152,7 @@ function threadItem(m) {
       const msg = await api.mail.read({ accountId: m.accountId, path: m.path, uid: m.uid });
       bodyEl.innerHTML = '';
       bodyEl.appendChild(h(`<div class="titem-meta">发给 ${escapeHtml(names(msg.to) || '(无)')}${msg.cc.length ? `　抄送 ${escapeHtml(names(msg.cc))}` : ''}</div>`));
+      if (msg.attachments.length) bodyEl.appendChild(attachmentsEl(msg));
       bodyEl.appendChild(contentEl(msg));
     } catch (err) {
       loaded = false;
@@ -238,7 +254,7 @@ function refreshAiCard() {
   const next = aiCardEl(m);
   if (old && next) old.replaceWith(next);
   else if (old) old.remove();
-  else if (next) head.after(next);
+  else if (next) (head.parentElement.querySelector('.reader-files') || head).after(next);
   const btn = root.querySelector('.reader-toolbar [data-a=ai]');
   if (btn) btn.classList.toggle('hidden', !!m.ai);
 }
@@ -342,37 +358,6 @@ function headerEl(summary, msg) {
   return el;
 }
 
-function attachmentsEl(msg) {
-  const el = h(`<div class="attachments"></div>`);
-  for (const a of msg.attachments) {
-    const isImg = /^image\//.test(a.contentType);
-    const item = h(`<div class="att" title="${escapeHtml(a.filename)}">
-      <span class="att-ico">${icon(isImg ? 'image' : 'file', 18)}</span>
-      <div class="att-text"><div class="att-name">${escapeHtml(a.filename)}</div><div class="att-size tabular">${fmtSize(a.size)}</div></div>
-      <button class="icon-btn att-dl" title="另存为…">${icon('download', 15)}</button>
-    </div>`);
-    const ref = { accountId: msg.accountId, path: msg.path, uid: msg.uid, index: a.index };
-    item.onclick = async (e) => {
-      if (e.target.closest('.att-dl')) {
-        try {
-          const saved = await api.mail.saveAttachment(ref);
-          if (saved) toast('已保存', 'success');
-        } catch (err) {
-          toast(err.message, 'error', 4000);
-        }
-        return;
-      }
-      try {
-        await api.mail.openAttachment(ref);
-      } catch (err) {
-        toast('打开失败：' + err.message, 'error', 4000);
-      }
-    };
-    el.appendChild(item);
-  }
-  return el;
-}
-
 const REMOTE_RE = /(<img[^>]+src\s*=\s*["']?\s*https?:|url\(\s*["']?\s*https?:|<link[^>]+href\s*=\s*["']?\s*https?:|background\s*=\s*["']?\s*https?:)/i;
 
 function contentEl(msg) {
@@ -389,7 +374,7 @@ function contentEl(msg) {
     wrap.appendChild(bar);
   }
   const frame = document.createElement('iframe');
-  frame.className = 'mail-frame';
+  frame.className = !msg.plainText && msg.html ? 'mail-frame' : 'mail-frame plain-mail';
   // 不允许脚本；允许同源只是为了让外层量高度、接管链接点击
   frame.setAttribute('sandbox', 'allow-same-origin allow-popups allow-popups-to-escape-sandbox');
   frame.setAttribute('referrerpolicy', 'no-referrer');
@@ -421,6 +406,7 @@ function contentEl(msg) {
 }
 
 function buildDoc(msg, allowRemote) {
+  const plain = msg.plainText || !msg.html;
   let html = msg.html || `<pre>${escapeHtml(msg.text || '')}</pre>`;
   html = html.replace(/<script[\s\S]*?<\/script>/gi, '').replace(/<meta[^>]+http-equiv[^>]*>/gi, '');
   // 被拦截的远程图片直接隐藏，免得显示破图图标
@@ -431,14 +417,15 @@ function buildDoc(msg, allowRemote) {
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <base target="_blank">
 <style>
-  html,body{margin:0;padding:0;background:#fff;color:#1d1d1f;}
+  html,body{margin:0;padding:0;background:${plain ? 'transparent' : '#fff'};color:${plain ? '#182e2d' : '#1d1d1f'};}
   html{overflow-y:hidden;}
+  ${plain ? 'html{color-scheme:light dark}@media(prefers-color-scheme:dark){html,body{background:#162a2e;color:#ebf4ef}body a{color:#87dfcb}body blockquote{color:#b4cfca}}' : ''}
   body{font-family:-apple-system,BlinkMacSystemFont,'PingFang SC','Microsoft YaHei',sans-serif;font-size:14px;line-height:1.65;padding:4px 2px 24px;word-wrap:break-word;overflow-wrap:anywhere;}
   img{max-width:100%;height:auto;}
   table{max-width:100%;}
   pre{white-space:pre-wrap;font-family:inherit;margin:0;}
   blockquote{margin:8px 0;padding-left:12px;border-left:3px solid #d2d2d7;color:#6e6e73;}
-  a{color:#0071e3;}
+  a{color:#08796c;}
 </style></head><body>${html}</body></html>`;
 }
 

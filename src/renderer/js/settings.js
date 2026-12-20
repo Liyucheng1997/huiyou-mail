@@ -58,7 +58,7 @@ function general(main) {
   main.appendChild(pageHead('GENERAL', '通用'));
   const card = h('<div class="set-card"></div>');
   card.appendChild(
-    row('外观', '', segmented([{ label: '跟随系统', value: 'system' }, { label: '浅色', value: 'light' }, { label: '深色', value: 'dark' }], s.theme, async (v) => {
+    row('外观', '', segmented([{ label: '跟随系统', value: 'system' }, { label: '晨渡 · 浅色', value: 'light' }, { label: '灯火 · 深色', value: 'dark' }], s.theme, async (v) => {
       await save({ theme: v });
       applyTheme();
     }))
@@ -130,7 +130,7 @@ const OAUTH_GUIDE = {
     url: 'https://console.cloud.google.com/auth/clients',
     urlText: '打开 Google Cloud 控制台',
     steps: [
-      '在 Google Cloud 控制台新建一个项目，名字随意，例如“汇邮”。',
+      '在 Google Cloud 控制台新建一个项目，名字随意，例如“驿站”。',
       '进入“Google Auth Platform”，按提示填写应用名称和你的邮箱，用户类型选“外部”。',
       '在“目标对象”里点“发布应用”改成正式版，否则每 7 天要重新登录一次。登录时看到“Google 尚未验证此应用”，点“高级 → 继续”即可，这是你自己的应用。',
       '在“客户端”里新建客户端，应用类型选“桌面应用”，把客户端 ID 和客户端密钥粘贴到下面。',
@@ -189,7 +189,7 @@ async function signin(main) {
     card.querySelector('[data-a=open]').onclick = () => api.app.openExternal(g.url);
     main.appendChild(card);
   }
-  main.appendChild(h('<div class="set-desc muted">客户端 ID 只保存在本机。登录时的账号密码在浏览器里输入，不经过汇邮；汇邮只保存加密后的授权令牌。</div>'));
+  main.appendChild(h('<div class="set-desc muted">客户端 ID 只保存在本机。登录时的账号密码在浏览器里输入，不经过驿站；驿站只保存加密后的授权令牌。</div>'));
 }
 
 async function ai(main, refresh) {
@@ -200,7 +200,7 @@ async function ai(main, refresh) {
   main.appendChild(h('<div class="set-section-title first">每日整理</div>'));
   const daily = h('<div class="set-card"></div>');
   daily.appendChild(
-    row('自动整理新邮件', '打开汇邮和收到新邮件时，AI 把邮件读一遍：分成要回复、要处理、知道就行、广告，写好摘要和回复建议，放在“邮件总览”里。AI 只读不改：不会删除、移动或发送任何邮件', switchEl(state.settings.aiAuto !== false, (v) => save({ aiAuto: v })))
+    row('自动整理新邮件', '打开驿站和收到新邮件时，AI 把邮件读一遍：分成要回复、要处理、知道就行、广告，写好摘要和回复建议，放在“邮件总览”里。AI 只读不改：不会删除、移动或发送任何邮件', switchEl(state.settings.aiAuto !== false, (v) => save({ aiAuto: v })))
   );
   const days = h(`<select class="input">${[1, 2, 3, 5, 7, 14].map((n) => `<option value="${n}" ${n === (Number(state.settings.aiDays) || 3) ? 'selected' : ''}>最近 ${n} 天</option>`).join('')}</select>`);
   days.onchange = () => save({ aiDays: Number(days.value) });
@@ -263,8 +263,8 @@ async function about(main) {
   main.appendChild(pageHead('ABOUT', '关于与更新'));
   const card = h(`<div class="set-card about">
     <div class="about-top">
-      <span class="logo-mark lg">汇</span>
-      <div><div class="about-name">汇邮</div><div class="set-desc">版本 <span class="tabular">${escapeHtml(info.version)}</span> · 把所有邮箱汇到一处</div></div>
+      <img class="logo-mark lg" src="assets/icon.svg" alt="">
+      <div><div class="about-name">驿站</div><div class="set-desc">版本 <span class="tabular">${escapeHtml(info.version)}</span> · 各处来信，在此停靠</div></div>
     </div>
   </div>`);
   const st = updateStatus();

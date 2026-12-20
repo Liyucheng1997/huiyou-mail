@@ -2,8 +2,9 @@
 // 先是等你回复的（带拟好的回复），再是要处理的事，然后是知道就行的，广告只留一行。
 // 四类各有自己的颜色（--cat），要处理和知道就行都是清单：勾掉就是处理完了，也一并标为已读。
 import { h, escapeHtml, displayName, initials, shortDate, msgKey, bus } from './util.js';
+import { attachmentBadge } from './attachments.js';
 import { icon } from './icons.js';
-import { state, aiGroups, select, markDone, setFlags, trash, runTriage, accountById, findMessage } from './state.js';
+import { state, api, aiGroups, select, markDone, setFlags, trash, runTriage, accountById, findMessage } from './state.js';
 import { openCompose } from './compose.js';
 import { confirmDialog } from './ui.js';
 
@@ -37,19 +38,14 @@ function lead(g, total, st) {
     if (state.triage.pending) return `最近 ${st.days} 天有 ${state.triage.pending} 封邮件还没读。`;
     return `最近 ${st.days} 天没有新邮件。`;
   }
-  const need = [];
-  if (g.reply.length) need.push(`${g.reply.length} 封在等你回复`);
-  if (g.todo.length) need.push(`${g.todo.length} 件事要处理`);
-  const rest = [];
-  if (g.info.length) rest.push(`${g.info.length} 封知道就行`);
-  if (g.promo.length) rest.push(`${g.promo.length} 封广告已放到一边`);
-  const head = st.state === 'running' ? `AI 还在读最近 ${st.days} 天的邮件，已经读完 ${total} 封` : `最近 ${st.days} 天的 ${total} 封邮件 AI 都读过了`;
-  if (!need.length) return `${head}：没有要你回复或处理的${rest.length ? '，' + rest.join('，') : ''}。`;
-  return `${head}：${need.join('，')}${rest.length ? '；' + rest.join('，') : ''}。`;
+  const head = st.state === 'running' ? '正在整理来信，已读' : '最近 ' + st.days + ' 天已整理';
+  return head + ' ' + total + ' 封，' + (g.reply.length || g.todo.length
+    ? g.reply.length + ' 封等你回复，' + g.todo.length + ' 件事待办。'
+    : '暂时没有需要回复或处理的邮件。');
 }
 
 function banner(st) {
-  // 正在读的进度在左边列表顶上和状态栏里，这里不重复
+  // 正在读的进度显示在总览标题和状态栏
   if (st.state === 'running' || !state.accounts.length) return '';
   if (!st.ready) return `<div class="brief-banner"><div class="brief-banner-row"><span class="state-dot warning"></span><span>没有找到 Claude Code。安装后在终端运行 <code>claude</code> 登录，或者在设置里指定它的位置。</span><span class="flex"></span><button class="btn btn-sm" data-a="settings">去设置</button></div></div>`;
   if (st.error) return `<div class="brief-banner"><div class="brief-banner-row"><span class="state-dot danger"></span><span>${escapeHtml(st.error)}</span><span class="flex"></span><button class="btn btn-sm" data-a="run">重试</button></div></div>`;
@@ -71,7 +67,7 @@ function replyCard(m) {
     <div class="bcard-top">
       <span class="avatar">${escapeHtml(initials(m.from))}</span>
       <div class="bcard-who">
-        <div class="bcard-name">${escapeHtml(who(m))}${a.priority === 'high' ? '<span class="ai-meta warn"><span class="state-dot warning"></span>尽快</span>' : ''}</div>
+        <div class="bcard-name">${escapeHtml(who(m))}${attachmentBadge(m)}${a.priority === 'high' ? '<span class="ai-meta warn"><span class="state-dot warning"></span>尽快</span>' : ''}</div>
         <div class="bcard-sub">${escapeHtml(m.subject || '(无主题)')}</div>
       </div>
       <div class="bcard-date tabular">${accLabel(m) ? `${escapeHtml(accLabel(m))}<span class="sep">·</span>` : ''}${shortDate(m.date)}</div>
@@ -91,7 +87,7 @@ function replyCard(m) {
 // 要处理 / 知道就行：一行一件，左边的圆圈勾掉就是处理完了
 function checkRow(m, tip) {
   const a = m.ai;
-  const extra = [];
+  const extra = m.attachments ? [attachmentBadge(m)] : [];
   if (a.deadline) extra.push(`<span class="brow-due">${icon('clock', 12)}${escapeHtml(a.deadline)}</span>`);
   return `<div class="brow ${m.seen ? '' : 'unread'}" data-key="${escapeHtml(msgKey(m))}">
     <button class="brow-check" data-a="done" title="${tip}">${icon('check', 12)}</button>
@@ -102,8 +98,9 @@ function checkRow(m, tip) {
   </div>`;
 }
 
+const sectionIcons = { reply: 'reply', todo: 'todo', info: 'book' };
 const section = (id, title, n, body, tools = '') =>
-  `<section class="brief-sec cat-${id}" data-sec="${id}"><div class="brief-sec-title"><span class="cat-dot"></span><span>${title}</span><span class="tabular">${n}</span><span class="flex"></span>${tools}</div>${body}</section>`;
+  `<section class="brief-sec cat-${id}" data-sec="${id}"><div class="brief-sec-title">${icon(sectionIcons[id], 19)}<span>${title}</span><span class="tabular">${n}</span><span class="flex"></span>${tools}</div>${body}</section>`;
 
 // 勾掉：标为已处理，没读过的一并标为已读（处理完了就不该再算未读）
 function finish(list) {
@@ -128,9 +125,16 @@ export function renderBrief(root) {
     { id: 'info', label: '知道就行', n: g.info.length },
     { id: 'promo', label: '广告已放一边', n: g.promo.length },
   ];
+  const risks = g.promo.filter((m) => m.ai.risk).length;
   const senders = [...new Set(g.promo.map(who))];
 
+  const running = st.state === 'running';
   const el = h(`<div class="brief"><div class="brief-inner">
+    <div class="brief-toolbar">
+      ${icon('overview', 17)}<b>邮件总览</b><span class="flex"></span>
+      <button class="btn btn-quiet btn-sm" data-a="list">${icon('list', 15)}${state.briefList ? '收起列表' : '分组列表'}</button>
+      <button class="btn btn-quiet btn-sm" data-a="organize">${icon(running ? 'close' : 'refresh', 14)}${running ? '停止整理 ' + st.done + '/' + st.total : '整理新邮件'}</button>
+    </div>
     <div class="brief-head">
       <div class="kicker">${now.getMonth() + 1}月${now.getDate()}日 · ${WEEK[now.getDay()]}</div>
       <h1 class="brief-title">${greeting()}</h1>
@@ -145,7 +149,9 @@ export function renderBrief(root) {
             .join('')}</div>`
         : ''
     }
+    <div class="brief-columns ${g.reply.length && (g.todo.length || g.info.length || g.promo.length) ? 'split' : ''}">
     ${g.reply.length ? section('reply', '等你回复', g.reply.length, `<div class="bcards">${g.reply.map(replyCard).join('')}</div>`) : ''}
+    <div class="brief-others">
     ${g.todo.length ? section('todo', '要处理', g.todo.length, `<div class="brows">${g.todo.map((m) => checkRow(m, '标为已处理')).join('')}</div>`) : ''}
     ${
       g.info.length
@@ -164,13 +170,14 @@ export function renderBrief(root) {
       g.promo.length
         ? `<section class="brief-sec cat-promo" data-sec="promo"><div class="brief-promo">
         <span class="brief-promo-ico">${icon('megaphone', 16)}</span>
-        <div class="brief-promo-text"><div>${g.promo.length} 封广告推广已放到一边</div><div class="muted">${escapeHtml(senders.slice(0, 4).join('、'))}${senders.length > 4 ? ' 等' : ''}</div></div>
+        <div class="brief-promo-text"><div>${g.promo.length} 封广告推广已放到一边${risks ? `<span class="ai-meta danger"> · ${risks} 封疑似钓鱼</span>` : ''}</div><div class="muted">${escapeHtml(senders.slice(0, 4).join('、'))}${senders.length > 4 ? ' 等' : ''}</div></div>
         <button class="btn btn-sm" data-a="show-promo">看一眼</button>
         <button class="btn btn-sm" data-a="clean">全部移到已删除</button>
       </div></section>`
         : ''
     }
-    ${g.done.length ? `<div class="brief-done muted">${icon('check', 13)}已处理 ${g.done.length} 封</div>` : ''}
+    </div></div>
+    ${g.done.length ? `<button class="btn btn-quiet brief-done muted" data-a="show-done">${icon('check', 13)}已处理 ${g.done.length} 封</button>` : ''}
   </div></div>`);
 
   el.onclick = async (e) => {
@@ -179,6 +186,13 @@ export function renderBrief(root) {
     const m = row ? findMessage(row.dataset.key) || state.triage.triaged.find((x) => msgKey(x) === row.dataset.key) : null;
     const act = b ? b.dataset.a : row ? 'open' : null;
     if (!act) return;
+    if (act === 'organize') return running ? api.triage.stop() : runTriage();
+    if (act === 'list') {
+      state.briefList = !state.briefList && !state.query.trim();
+      if (state.query) bus.emit('clear-search');
+      bus.emit('messages');
+      return renderBrief(root);
+    }
     if (act === 'run') return runTriage();
     if (act === 'settings') return import('./settings.js').then((x) => x.openSettings('ai'));
     if (act === 'add') return import('./account-dialog.js').then((x) => x.openAccountDialog());
@@ -187,10 +201,14 @@ export function renderBrief(root) {
       if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
       return;
     }
-    if (act === 'show-promo') {
-      state.aiOpen.promo = true;
+    if (act === 'show-promo' || act === 'show-done') {
+      const group = act === 'show-promo' ? 'promo' : 'done';
+      state.briefList = true;
+      state.aiOpen[group] = true;
+      if (state.query) bus.emit('clear-search');
       bus.emit('messages');
-      requestAnimationFrame(() => document.querySelector('#list .ai-group[data-g="promo"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+      renderBrief(root);
+      requestAnimationFrame(() => document.querySelector('#list .ai-group[data-g="' + group + '"]')?.scrollIntoView({ block: 'start' }));
       return;
     }
     if (act === 'info-more') {

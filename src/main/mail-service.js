@@ -9,7 +9,7 @@ const MailComposer = require('nodemailer/lib/mail-composer');
 const { simpleParser } = require('mailparser');
 const store = require('./store');
 const oauth = require('./oauth');
-const { makeSnippet, findTextPart, hasAttachments, guessSpecial, sortFolders, SPECIAL_NAMES, litePlan, buildLite, decodePart } = require('./mail-text');
+const { makeSnippet, findTextPart, attachmentNames, guessSpecial, sortFolders, SPECIAL_NAMES, litePlan, buildLite, decodePart } = require('./mail-text');
 
 const INITIAL_COUNT = 150; // 第一次同步一个文件夹时拉取的邮件数
 const PAGE_COUNT = 100; // “加载更早的邮件”每次的数量
@@ -90,7 +90,7 @@ function imapOptions(acc, cred, role) {
     secure: !!acc.imap.secure,
     auth: authOf(acc, cred),
     logger: false,
-    clientInfo: { name: 'Huiyou Mail', version: app.getVersion(), vendor: 'Huiyou' }, // 网易邮箱要求客户端发送 ID
+    clientInfo: { name: 'Yizhan', version: app.getVersion(), vendor: 'Yizhan' }, // 网易邮箱要求客户端发送 ID
     tls: { rejectUnauthorized: !acc.allowInsecure },
     connectionTimeout: 30000,
     greetingTimeout: 20000,
@@ -338,6 +338,7 @@ const addr = (a) => ({ name: (a && a.name) || '', address: (a && a.address) || '
 
 function toSummary(accountId, p, msg) {
   const env = msg.envelope || {};
+  const files = attachmentNames(msg.bodyStructure);
   const flags = msg.flags || new Set();
   return {
     accountId,
@@ -354,7 +355,8 @@ function toSummary(accountId, p, msg) {
     flagged: flags.has('\\Flagged'),
     answered: flags.has('\\Answered'),
     draft: flags.has('\\Draft'),
-    attachments: hasAttachments(msg.bodyStructure),
+    attachments: files.length > 0,
+    attachmentNames: files,
     size: msg.size || 0,
     threadId: msg.threadId || '',
     snippet: '',
@@ -454,7 +456,7 @@ const THREAD_SKIP = ['\\Trash', '\\Junk', '\\Drafts'];
 const threadKey = (m) => m.messageId || `${m.path}\n${m.uid}`;
 
 // 本机缓存里找：Gmail 用对话编号，其他邮箱顺着 Message-ID / In-Reply-To 串起来
-function localThread(accountId, cur) {
+function localThread(accountId, cur, references) {
   const pool = [];
   for (const f of loadFolders(accountId)) {
     if (THREAD_SKIP.includes(f.specialUse)) continue;
@@ -462,7 +464,8 @@ function localThread(accountId, cur) {
     pool.push(...loadFolder(accountId, f.path).messages);
   }
   if (cur.threadId) return pool.filter((m) => m.threadId === cur.threadId);
-  const ids = new Set([cur.messageId, cur.inReplyTo].filter(Boolean));
+  // 某些中间回复未同步或已经移走，原信仍可从当前信的 References 找到。
+  const ids = new Set([cur.messageId, cur.inReplyTo, ...references].filter(Boolean));
   const out = new Map([[threadKey(cur), cur]]);
   if (!ids.size) return [cur];
   for (let grew = true; grew; ) {
@@ -480,7 +483,7 @@ function localThread(accountId, cur) {
   return [...out.values()];
 }
 
-async function thread(accountId, p, uid) {
+async function thread(accountId, p, uid, references = []) {
   const cur = loadFolder(accountId, p).messages.find((m) => m.uid === uid);
   if (!cur) return [];
   // 已发送还没同步过：先拉一次，这样能看到自己的回复
@@ -504,13 +507,18 @@ async function thread(accountId, p, uid) {
       list = [];
     }
   }
-  if (list.length < 2) list = localThread(accountId, cur);
+  // 合并服务器与本地结果，避免 Gmail 最近 50 封的范围遮住更早的本地附件。
+  const refs = Array.isArray(references) ? references.filter((id) => typeof id === 'string') : [];
+  list = [cur, ...localThread(accountId, cur, refs), ...list];
   // 同一封邮件可能同时在收件箱和“所有邮件”里：按 Message-ID 去重，优先用当前文件夹那份
   const seen = new Map();
   for (const m of list) {
     const k = threadKey(m);
     const prev = seen.get(k);
     if (!prev || (m.path === p && m.uid === uid)) seen.set(k, m);
+    else if (!prev.attachmentNames?.length && m.attachmentNames?.length) {
+      seen.set(k, { ...prev, attachments: true, attachmentNames: m.attachmentNames });
+    }
   }
   const own = ownAddresses();
   return [...seen.values()]
@@ -867,7 +875,8 @@ async function partContents(accountId, p, uid, stubs, priority = 0) {
 // 取出几个附件的内容（index 是它在邮件附件列表里的序号）
 async function loadAttachments(accountId, p, uid, indexes, priority = 0) {
   const mail = await simpleParser(await rawMessage(accountId, p, uid, priority), { keepCidLinks: true });
-  const picked = indexes.map((index) => ({ index, a: mail.attachments[index] })).filter((x) => x.a);
+  const picked = indexes.map((index) => ({ index, a: mail.attachments[index] }));
+  if (picked.some(({ a }) => !a)) throw new Error('原邮件中找不到选中的附件，请重新打开原信确认。');
   const stubs = picked.map((x) => x.a).filter(stubPart);
   const got = stubs.length ? await partContents(accountId, p, uid, stubs, priority) : new Map();
   return picked.map(({ index, a }) => ({
@@ -900,14 +909,28 @@ async function readMessage(accountId, p, uid, priority = 0) {
   list.forEach((a, index) => {
     const part = stubPart(a);
     const content = part ? got.get(part) : a.content;
-    // 正文里引用的内嵌内容换成 data URI。图片照旧也列在附件里（转发时能带上），其他内嵌内容不列
+    // 正文里引用的内嵌内容换成 data URI。图片照旧也列在附件里（转发时能带上），其他内嵌内容保留命名文件及显式附件
     if (content && cited(a) && content.length < INLINE_MAX) {
       if (!uris.has(cidOf(a))) uris.set(cidOf(a), `data:${a.contentType};base64,${content.toString('base64')}`);
-      if (!/^image\/[\w]+$/i.test(a.contentType) && a.contentDisposition !== 'attachment') return;
+      if (!a.filename && !/^image\//i.test(a.contentType) && a.contentDisposition !== 'attachment') return;
     }
     const size = part ? (content ? content.length : stubSize(a)) : a.size || a.content.length;
     attachments.push({ index, filename: a.filename || `附件${index + 1}`, contentType: a.contentType, size, inline: cited(a) });
   });
+  // 旧版摘要缺少文件名，也可能漏记内嵌附件。读到原信后补齐，供下次查看往来时使用。
+  if (attachments.length) {
+    const folder = loadFolder(accountId, p);
+    const summary = folder.messages.find((m) => m.uid === uid);
+    if (summary && (!summary.attachments || !summary.attachmentNames?.length)) {
+      summary.attachments = true;
+      summary.attachmentNames = attachments.map((a) => a.filename);
+      try {
+        saveFolder(accountId, p, folder);
+      } catch {
+        // 缓存不可写时仍然显示原信和附件。
+      }
+    }
+  }
   if (uris.size) html = html.replace(CID_RE, (m, cid) => uris.get(cid) || m);
   return {
     accountId,
@@ -924,6 +947,7 @@ async function readMessage(accountId, p, uid, priority = 0) {
     inReplyTo: mail.inReplyTo || '',
     references: Array.isArray(mail.references) ? mail.references : mail.references ? [mail.references] : [],
     html,
+    plainText: !mail.html, // textAsHtml 由解析器生成，可安全跟随客户端配色
     text: mail.text || '',
     attachments,
     listUnsubscribe: (mail.headers.get('list-unsubscribe') && JSON.stringify(mail.headers.get('list-unsubscribe'))) || '',
@@ -1156,9 +1180,11 @@ function senderAddress(acc, draft) {
 
 async function buildMail(acc, draft) {
   const extra = [];
-  // 转发 / 编辑草稿时带上原邮件的附件
-  if (draft.carry && draft.carry.indexes && draft.carry.indexes.length) {
-    const list = await loadAttachments(draft.carry.accountId, draft.carry.path, draft.carry.uid, draft.carry.indexes);
+  // 转发、编辑草稿和手动选中的往来附件，按各自的原信取回，不能混用序号。
+  const sources = Array.isArray(draft.carry) ? draft.carry : draft.carry ? [draft.carry] : [];
+  for (const source of sources) {
+    if (!source.indexes?.length) continue;
+    const list = await loadAttachments(source.accountId, source.path, source.uid, source.indexes);
     for (const a of list) extra.push({ filename: a.filename, content: a.content, contentType: a.contentType });
   }
   const mail = {

@@ -1,9 +1,16 @@
-// 汇邮 主进程：窗口、托盘、IPC、定时同步、新邮件通知。
+// 驿站 主进程：窗口、托盘、IPC、定时同步、新邮件通知。
 const { app, BrowserWindow, ipcMain, shell, dialog, Tray, Menu, Notification, nativeImage, nativeTheme, powerMonitor } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const APP_NAME = '驿站';
+// 新旧安装版共用原配置目录和应用 ID。改显示名不能切换账户、凭据或缓存。
+const userData = process.env.HUIYOU_USER_DATA || path.join(app.getPath('appData'), 'Huiyou Mail');
+app.setPath('userData', userData);
+app.setPath('sessionData', userData);
+app.setName(APP_NAME);
+
 const store = require('./store');
 const mail = require('./mail-service');
 const providers = require('./providers');
@@ -13,10 +20,6 @@ const triage = require('./triage-service');
 const updater = require('./update-service');
 
 const isDev = process.argv.includes('--dev');
-const APP_NAME = '汇邮';
-app.setName('Huiyou Mail');
-// 开发 / 测试用：把数据放到单独目录，不碰正在使用的那份
-if (process.env.HUIYOU_USER_DATA) app.setPath('userData', process.env.HUIYOU_USER_DATA);
 // 任务栏按这个 ID 归组并缓存图标。开发时跑的是 electron.exe（Electron 图标），
 // 用不同的 ID，免得 Windows 把安装版的任务栏图标记成 Electron 的
 app.setAppUserModelId(app.isPackaged ? 'io.github.liyucheng1997.huiyou-mail' : 'io.github.liyucheng1997.huiyou-mail.dev');
@@ -40,7 +43,7 @@ function send(channel, payload) {
 }
 
 function titleColors(dark) {
-  return dark ? { color: '#000000', symbolColor: '#f5f5f7', height: 54 } : { color: '#f5f5f7', symbolColor: '#1d1d1f', height: 54 };
+  return dark ? { color: '#0d1d20', symbolColor: '#f5f8f7', height: 54 } : { color: '#f5f8f7', symbolColor: '#182e2d', height: 54 };
 }
 
 function isDark() {
@@ -61,7 +64,7 @@ function createWindow() {
     show: false,
     title: APP_NAME,
     icon: iconPath(process.platform === 'win32' ? 'ico' : 'png'),
-    backgroundColor: isDark() ? '#000000' : '#f5f5f7',
+    backgroundColor: isDark() ? '#0d1d20' : '#f5f8f7',
     titleBarStyle: 'hidden',
     titleBarOverlay: titleColors(isDark()),
     webPreferences: {
@@ -135,7 +138,7 @@ function createTray() {
   tray.setToolTip(APP_NAME);
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: '打开汇邮', click: showWindow },
+      { label: '打开驿站', click: showWindow },
       { label: '写邮件', click: () => (showWindow(), send('app:command', 'compose')) },
       { label: '立即收信', click: () => syncAll() },
       { type: 'separator' },
@@ -327,7 +330,7 @@ function registerIpc() {
     try {
       return await oauth.authorize(provider, { loginHint });
     } finally {
-      // 浏览器里登录完，把汇邮带回前台
+      // 浏览器里登录完，把驿站带回前台
       if (win) {
         if (win.isMinimized()) win.restore();
         win.show();
@@ -350,7 +353,7 @@ function registerIpc() {
   handle('mail:messages', (view) => triage.decorate(mail.getMessages(view)));
   handle('mail:unread', () => mail.unreadSummary());
   handle('mail:read', ({ accountId, path: p, uid }) => mail.readMessage(accountId, p, uid));
-  handle('mail:thread', ({ accountId, path: p, uid }) => mail.thread(accountId, p, uid));
+  handle('mail:thread', ({ accountId, path: p, uid, references }) => mail.thread(accountId, p, uid, references));
   handle('mail:flags', ({ accountId, path: p, uids, patch }) => mail.setFlags(accountId, p, uids, patch));
   handle('mail:mark-all-read', ({ accountId, path: p }) => mail.markAllRead(accountId, p));
   handle('mail:move', ({ accountId, path: p, uids, dest }) => mail.moveMessages(accountId, p, uids, dest));
@@ -398,6 +401,14 @@ function registerIpc() {
 app.whenReady().then(() => {
   if (!app.requestSingleInstanceLock()) return;
   Menu.setApplicationMenu(null);
+  // 旧版的登录项指向 Huiyou Mail.exe，升级后将它更新为当前程序。
+  if (app.isPackaged && !process.env.PORTABLE_EXECUTABLE_DIR && process.platform === 'win32' && store.settings.get().openAtLogin) {
+    const args = ['--hidden'];
+    const oldPath = path.join(path.dirname(process.execPath), 'Huiyou Mail.exe');
+    if (app.getLoginItemSettings({ path: oldPath, args }).openAtLogin) {
+      app.setLoginItemSettings({ openAtLogin: true, args });
+    }
+  }
   mail.init({
     emit: (channel, payload) => {
       send(channel, payload);

@@ -4,20 +4,15 @@ const { app, BrowserWindow } = require('electron');
 const fs = require('fs');
 const path = require('path');
 
-const svg = (size) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 512 512">
-  <rect x="16" y="16" width="480" height="480" rx="108" fill="#0071e3"/>
-  <g fill="none" stroke="#fff" stroke-width="30" stroke-linecap="round" stroke-linejoin="round">
-    <rect x="104" y="148" width="304" height="216" rx="40"/>
-    <path d="M118 176 L230 262 a40 40 0 0 0 52 0 L394 176"/>
-  </g>
-</svg>`;
+const source = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'assets', 'icon.svg'), 'utf8');
+const svg = (size) => source.replace(/(width|height)="512"/g, '$1="' + size + '"');
 
 app.whenReady().then(async () => {
   // 透明窗口 + 透明背景，圆角外面才是透明的（否则截图会带白底）
   const win = new BrowserWindow({ show: false, width: 600, height: 600, frame: false, transparent: true, backgroundColor: '#00000000', webPreferences: { offscreen: true } });
   const out = path.join(__dirname, '..', 'build');
   fs.mkdirSync(out, { recursive: true });
-  const sizes = [16, 24, 32, 48, 64, 128, 256, 512];
+  const sizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256, 512];
   const pngs = {};
   for (const s of sizes) {
     const html = `<html><body style="margin:0;background:transparent">${svg(s)}</body></html>`;
@@ -28,7 +23,7 @@ app.whenReady().then(async () => {
   }
   fs.writeFileSync(path.join(out, 'icon.png'), pngs[512]);
   // ICO：头 + 目录 + PNG 数据（Vista 起支持内嵌 PNG）
-  const list = [16, 24, 32, 48, 64, 128, 256];
+  const list = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256];
   const header = Buffer.alloc(6);
   header.writeUInt16LE(0, 0);
   header.writeUInt16LE(1, 2);

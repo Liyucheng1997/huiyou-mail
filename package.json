@@ -1,7 +1,7 @@
 {
   "name": "huiyou-mail",
-  "version": "1.7.1",
-  "description": "汇邮 - 把 Gmail、QQ、163、iCloud 等多个邮箱汇到一处，由 AI 每天替你读信、分类、起草回复的桌面邮件客户端",
+  "version": "1.8.1",
+  "description": "驿站 - 把 Gmail、QQ、163、iCloud 等多个邮箱汇到一处，由 AI 每天替你读信、分类、起草回复的桌面邮件客户端",
   "author": "Yucheng LI",
   "license": "MIT",
   "homepage": "https://github.com/Liyucheng1997/huiyou-mail",
@@ -42,7 +42,7 @@
   ],
   "build": {
     "appId": "io.github.liyucheng1997.huiyou-mail",
-    "productName": "Huiyou Mail",
+    "productName": "驿站 Yizhan",
     "copyright": "Copyright © 2026 Yucheng LI",
     "directories": {
       "output": "dist",
@@ -95,16 +95,16 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "汇邮",
-      "uninstallDisplayName": "汇邮 Huiyou Mail",
+      "shortcutName": "驿站",
+      "uninstallDisplayName": "驿站 Yizhan",
       "installerLanguages": [
         "zh_CN"
       ],
       "language": "2052",
-      "artifactName": "Huiyou-Mail-Setup-${version}.exe"
+      "artifactName": "Yizhan-Setup-${version}.exe"
     },
     "portable": {
-      "artifactName": "Huiyou-Mail-${version}-portable.exe"
+      "artifactName": "Yizhan-${version}-portable.exe"
     }
   }
 }

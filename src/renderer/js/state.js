@@ -20,6 +20,7 @@ export const state = {
   collapsed: {}, // 侧栏折叠
   // AI 整理：triaged = “邮件总览”里的邮件（带整理结果），pending = 还没整理的封数，status = 进度
   triage: { triaged: [], pending: 0, status: { state: 'idle', ready: false, days: 3 } },
+  briefList: false, // 总览页手动展开分组列表
   aiOpen: { promo: false, done: false }, // “邮件总览”里默认收起的两组
 };
 
@@ -179,6 +180,7 @@ export async function refreshUnread() {
 export async function setView(view) {
   if (sameView(view, state.view)) return;
   state.view = view;
+  state.briefList = false;
   state.serverResults = null;
   state.selected.clear();
   state.current = null;

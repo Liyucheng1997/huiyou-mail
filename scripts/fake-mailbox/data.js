@@ -81,6 +81,7 @@ const inbox1 = [
   {
     from: { name: '王磊', address: 'wanglei@friend-example.com' },
     subject: 'Re: 元旦去哪玩',
+    inReplyTo: '<trip@fake>', references: ['<trip@fake>'],
     text: '我查了下，12月31号去都灵的火车早上 8:15 那班还有票，要不要一起订？你回我一下我就下单，晚了怕没座。\n\n住的地方我来搞定。',
     hours: 26,
     seen: false,
@@ -145,6 +146,8 @@ const sent1 = [
     from: { name: A1.name, address: A1.email },
     to: [{ name: '王磊', address: 'wanglei@friend-example.com' }],
     subject: '元旦去哪玩',
+    messageId: '<trip@fake>',
+    attachments: [{ filename: '都灵元旦三日行程安排与博物馆预约时间表（修订版）.pdf', content: pdf(['Torino - 3 days']), contentType: 'application/pdf' }],
     text: '元旦三天假，要不要去都灵？',
     hours: 40,
     seen: true,

@@ -11,7 +11,7 @@ import { initReader, readerAction } from './reader.js';
 import { openCompose, isComposing } from './compose.js';
 import { openSettings } from './settings.js';
 import { openAccountDialog } from './account-dialog.js';
-import { initTheme } from './theme.js';
+import { initTheme, isDark, toggleTheme } from './theme.js';
 import { initUpdate, restartToUpdate, openDownload, updateStatus } from './update.js';
 import { toast, topOverlay } from './ui.js';
 import { initAi, toggleAi, isAiOpen } from './ai-panel.js';
@@ -45,7 +45,7 @@ async function boot() {
 function buildTitlebar() {
   const tb = $('#titlebar');
   tb.innerHTML = `
-    <div class="brand"><span class="logo-mark">汇</span><div class="brand-text"><div class="brand-name">汇邮</div><div class="brand-sub">Huiyou Mail</div></div></div>
+    <div class="brand"><img class="logo-mark" src="assets/icon.svg" alt=""><div class="brand-text"><div class="brand-name">驿站</div><div class="brand-sub">Yizhan</div></div></div>
     <div class="search">
       ${icon('search', 16)}
       <input id="search" placeholder="搜索邮件" spellcheck="false">
@@ -55,7 +55,17 @@ function buildTitlebar() {
     <div class="tb-actions">
       <button class="tb-round" data-a="sync" title="立即收信 (F5)">${icon('refresh', 17)}</button>
       <button class="btn ai-btn" title="和 AI 对话：让它查邮件、清理、起草 (Ctrl+J)">${icon('sparkle', 15)}问 AI</button>
+      <button class="tb-round" data-a="theme"></button>
     </div>`;
+  const theme = tb.querySelector('[data-a=theme]');
+  const paintTheme = (dark) => {
+    theme.innerHTML = icon(dark ? 'sun' : 'moon', 17);
+    theme.title = dark ? '切换到晨渡（浅色）' : '切换到灯火（深色）';
+    theme.setAttribute('aria-label', theme.title);
+  };
+  paintTheme(isDark());
+  bus.on('theme', paintTheme);
+  theme.onclick = toggleTheme;
   const aiBtn = tb.querySelector('.ai-btn');
   aiBtn.onclick = () => toggleAi();
   bus.on('ai-toggle', (on) => aiBtn.classList.toggle('active', on));
@@ -161,7 +171,7 @@ function renderStatus(keep = false) {
   }
 }
 
-// ---------- 任务栏角标：只数你不在时新来的邮件，切回汇邮就清零 ----------
+// ---------- 任务栏角标：只数你不在时新来的邮件，切回驿站就清零 ----------
 // （总未读数大多是没用的旧邮件，挂个 99+ 没意义）
 function drawBadge(count) {
   if (!count) return null;

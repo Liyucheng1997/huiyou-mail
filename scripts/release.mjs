@@ -1,4 +1,4 @@
-// 发布新版本：打包 → 先更新本机装的汇邮 → 推送 → 上传到 GitHub Releases（已安装的客户端会自动检测并更新）
+// 发布新版本：打包 → 先更新本机装的驿站 → 推送 → 上传到 GitHub Releases（已安装的客户端会自动检测并更新）
 //   npm run release                    发布 package.json 里的当前版本
 //   npm run release -- --local         只打包并更新本机装的版本，不推送、不发布（先自己用用看）
 //   npm run release -- --skip-build    用 dist/ 里已经打好的包（刚用 --local 试过，接着发布）
@@ -19,8 +19,8 @@ const localOnly = flags.has('--local');
 
 const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
 const tag = 'v' + version;
-const setup = `dist/Huiyou-Mail-Setup-${version}.exe`;
-const files = [setup, `${setup}.blockmap`, `dist/Huiyou-Mail-${version}-portable.exe`, 'dist/latest.yml'];
+const setup = `dist/Yizhan-Setup-${version}.exe`;
+const files = [setup, `${setup}.blockmap`, `dist/Yizhan-${version}-portable.exe`, 'dist/latest.yml'];
 
 if (!localOnly) {
   try {
@@ -41,7 +41,7 @@ if (!readFileSync('dist/latest.yml', 'utf8').includes(`version: ${version}`)) fa
 
 // 先把本机装的更新掉（几十秒），再慢慢上传 GitHub，不用干等
 if (!flags.has('--skip-install')) {
-  console.log('\n▶ 更新本机安装的汇邮');
+  console.log('\n▶ 更新本机安装的驿站');
   try {
     run(`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-local.ps1 -Setup "${setup}" -Version ${version}`);
   } catch {
@@ -79,10 +79,10 @@ else {
   } catch {}
   notes = log || '- 改进与修复';
 }
-notes += `\n\n**下载哪个**\n- \`Huiyou-Mail-Setup-${version}.exe\`：安装版（推荐）；已安装的会自动更新\n- \`Huiyou-Mail-${version}-portable.exe\`：便携版，免安装\n- \`latest.yml\` 和 \`.blockmap\` 是自动更新用的文件，不需要下载\n`;
+notes += `\n\n**下载哪个**\n- \`Yizhan-Setup-${version}.exe\`：安装版（推荐）；已安装的会自动更新\n- \`Yizhan-${version}-portable.exe\`：便携版，免安装\n- \`latest.yml\` 和 \`.blockmap\` 是自动更新用的文件，不需要下载\n`;
 writeFileSync('dist/notes.md', notes);
 
 console.log('\n▶ 上传到 GitHub Releases');
-run(`gh release create ${tag} ${files.map((f) => `"${f}"`).join(' ')} --title "汇邮 ${version}" --notes-file dist/notes.md`);
+run(`gh release create ${tag} ${files.map((f) => `"${f}"`).join(' ')} --title "驿站 ${version}" --notes-file dist/notes.md`);
 
 console.log(`\n✔ 已发布 ${tag}：https://github.com/Liyucheng1997/huiyou-mail/releases/tag/${tag}`);

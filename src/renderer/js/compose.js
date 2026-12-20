@@ -3,6 +3,7 @@ import { h, escapeHtml, displayName, fmtSize, longDate } from './util.js';
 import { icon } from './icons.js';
 import { state, api, accountById, inboxOf, findMessage } from './state.js';
 import { openModal, toast, choiceDialog, promptDialog, topOverlay } from './ui.js';
+import { historyFiles, conversation, mailRef } from './attachments.js';
 import { opened } from './reader.js';
 
 let current = null; // 已打开的写信窗口
@@ -213,12 +214,14 @@ async function prepare(opts) {
       inReplyTo: msg.inReplyTo,
       references: msg.references,
     });
-    if (msg.attachments.length) init.carry = { accountId: source.accountId, path: source.path, uid: source.uid, list: msg.attachments };
+    if (msg.attachments.length) init.carry = { accountId: source.accountId, path: source.path, uid: source.uid, attachments: msg.attachments };
     return init;
   }
 
   init.from = pickAlias(acc, [msg.from, ...msg.to, ...msg.cc]);
   if (mode === 'reply' || mode === 'replyAll') {
+    init.replySource = msg;
+    init.thread = msg === opened.message ? opened.thread : null;
     const replyTo = msg.replyTo && msg.replyTo.length ? msg.replyTo : [msg.from];
     // 回复自己发出的邮件时，收件人用原来的收件人
     init.to = own.has((msg.from.address || '').toLowerCase()) ? msg.to : replyTo;
@@ -249,7 +252,7 @@ async function prepare(opts) {
       `主题：${escapeHtml(msg.subject)}`,
     ].filter(Boolean).join('<br>');
     init.body = `<div><br></div>${signatureHtml(acc)}<div class="quote-head">---------- 转发的邮件 ----------<br>${meta}</div><br>${originalHtml(msg)}`;
-    if (msg.attachments.length) init.carry = { accountId: source.accountId, path: source.path, uid: source.uid, list: msg.attachments };
+    if (msg.attachments.length) init.carry = { accountId: source.accountId, path: source.path, uid: source.uid, attachments: msg.attachments };
   }
   return init;
 }
@@ -269,7 +272,25 @@ export async function openCompose(opts = { mode: 'new' }) {
   if (opts.prefill) applyPrefill(init, opts.prefill);
 
   const files = []; // 新加的本地附件
-  let carry = init.carry ? init.carry.list.map((a) => ({ ...a, keep: true })) : [];
+  // 既有的转发、草稿默认保留附件。回复只展示可选文件，不自动发给任何收件人。
+  const carry = [];
+  function registerFiles(msg, keep) {
+    const source = mailRef(msg);
+    const files = msg.attachments.map((a) => ({ ...a, source, keep }));
+    carry.push(...files);
+    return files;
+  }
+  if (init.carry) registerFiles(init.carry, true);
+
+  const selectedSources = () => {
+    const groups = new Map();
+    for (const a of carry) {
+      if (!a.keep) continue;
+      if (!groups.has(a.source)) groups.set(a.source, { ...a.source, indexes: [] });
+      groups.get(a.source).indexes.push(a.index);
+    }
+    return [...groups.values()];
+  };
   let dirty = false;
   let busy = false;
 
@@ -325,11 +346,14 @@ export async function openCompose(opts = { mode: 'new' }) {
   const drawAtts = () => {
     attsEl.innerHTML = '';
     const all = [...carry.filter((a) => a.keep).map((a) => ({ name: a.filename, size: a.size, carry: a })), ...files.map((f) => ({ ...f, file: f }))];
+    if (all.length) attsEl.appendChild(h(`<strong class="cf-file-count">将发送 ${all.length} 个附件</strong>`));
     for (const a of all) {
-      const chip = h(`<span class="att-chip">${icon('clip', 13)}<span class="att-chip-name">${escapeHtml(a.name)}</span><span class="muted tabular">${fmtSize(a.size || 0)}</span><button title="移除">${icon('close', 11)}</button></span>`);
+      const chip = h(`<span class="att-chip">${icon('clip', 13)}<span class="att-chip-name" title="${escapeHtml(a.name)}">${escapeHtml(a.name)}</span><span class="muted tabular">${fmtSize(a.size || 0)}</span><button title="移除">${icon('close', 11)}</button></span>`);
       chip.querySelector('button').onclick = () => {
-        if (a.carry) a.carry.keep = false;
-        else files.splice(files.indexOf(a.file), 1);
+        if (a.carry) {
+          a.carry.keep = false;
+          if (a.carry.checkbox) a.carry.checkbox.checked = false;
+        } else files.splice(files.indexOf(a.file), 1);
         dirty = true;
         drawAtts();
       };
@@ -339,6 +363,38 @@ export async function openCompose(opts = { mode: 'new' }) {
     if (total > 20 * 1024 * 1024) attsEl.appendChild(h(`<span class="att-warn"><span class="state-dot warning"></span>附件共 ${fmtSize(total)}，很多邮箱限制在 20–25 MB 以内</span>`));
   };
   drawAtts();
+  if (init.replySource) {
+    const picker = h(`<details class="cf-sources"><summary>${icon('clip', 15)}选择原信或往来附件<span>仅勾选的文件会随回复发出</span>${icon('chevronDown', 15)}</summary></details>`);
+    const options = (msg) => {
+      const group = h('<div class="carry-options"></div>');
+      for (const a of registerFiles(msg, false)) {
+        const label = h(`<label><input type="checkbox"><bdi>${escapeHtml(a.filename)}</bdi><span class="att-size">${fmtSize(a.size)}</span></label>`);
+        const checkbox = label.querySelector('input');
+        a.checkbox = checkbox;
+        checkbox.onchange = () => {
+          a.keep = checkbox.checked;
+          dirty = true;
+          drawAtts();
+        };
+        group.appendChild(label);
+      }
+      return group;
+    };
+    if (init.replySource.attachments.length) {
+      picker.appendChild(h('<div class="file-heading">原信附件</div>'));
+      picker.appendChild(options(init.replySource));
+      attsEl.before(picker);
+    }
+    (init.thread || conversation(init.replySource)).then((list) => {
+      const past = historyFiles(list, options);
+      if (!past) return;
+      picker.appendChild(past);
+      if (!picker.isConnected) attsEl.before(picker);
+    }).catch(() => {
+      // 会话查询失败时不影响撰写，也不清除已经选中的原信附件。
+      if (picker.isConnected) picker.appendChild(h('<span class="muted">暂时无法获取其他往来附件</span>'));
+    });
+  }
   const addFiles = (list) => {
     for (const f of list) if (!files.some((x) => x.path === f.path)) files.push(f);
     dirty = true;
@@ -454,7 +510,7 @@ export async function openCompose(opts = { mode: 'new' }) {
     html: `<div style="font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;font-size:14px;line-height:1.6">${body.innerHTML}</div>`,
     text: body.innerText,
     attachments: files.map((f) => ({ path: f.path, name: f.name })),
-    carry: init.carry ? { accountId: init.carry.accountId, path: init.carry.path, uid: init.carry.uid, indexes: carry.filter((a) => a.keep).map((a) => a.index) } : null,
+    carry: selectedSources(),
     inReplyTo: init.inReplyTo,
     references: init.references,
     replyTo: init.replyTo,
@@ -479,7 +535,7 @@ export async function openCompose(opts = { mode: 'new' }) {
       const r = await choiceDialog({ title: '这封邮件没有主题', message: '确定不写主题直接发送吗？', buttons: [{ label: '仍然发送', value: true, primary: true }, { label: '返回填写', value: false }] });
       if (!r) return subject.focus();
     }
-    if (/附件|attach/i.test(d.text + d.subject) && !d.attachments.length && !(d.carry && d.carry.indexes.length)) {
+    if (/附件|attach/i.test(d.text + d.subject) && !d.attachments.length && !d.carry.length) {
       const r = await choiceDialog({ title: '忘记添加附件了吗？', message: '邮件里提到了“附件”，但还没有添加任何文件。', buttons: [{ label: '仍然发送', value: true, primary: true }, { label: '返回添加', value: false }] });
       if (!r) return;
     }

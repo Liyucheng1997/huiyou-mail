@@ -211,7 +211,7 @@ function systemPrompt() {
   const accounts = store.accounts.list();
   const addresses = [...mail.ownAddresses()].join('、') || '（未知）';
   const names = [...new Set(accounts.map((a) => a.name).filter(Boolean))].join('、') || '（未知，不要猜）';
-  return `你是「汇邮」邮件客户端里的邮件整理助手。用户每天打开邮箱时，你替他把新邮件读一遍：分类、写摘要，需要回复的起草好回复。用户只看你的结果来决定先处理哪封，所以要准确、具体，不要客套。
+  return `你是「驿站」邮件客户端里的邮件整理助手。用户每天打开邮箱时，你替他把新邮件读一遍：分类、写摘要，需要回复的起草好回复。用户只看你的结果来决定先处理哪封，所以要准确、具体，不要客套。
 
 用户
 - 邮箱地址：${addresses}

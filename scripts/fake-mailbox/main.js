@@ -1,4 +1,4 @@
-// 用假的邮件服务器启动汇邮：两个编出来的邮箱、十几封各种类型的邮件，不连任何真实邮箱。
+// 用假的邮件服务器启动驿站：两个编出来的邮箱、十几封各种类型的邮件，不连任何真实邮箱。
 // 改界面、改收信逻辑、试 AI 整理时用它，不会碰到自己正在用的数据。
 //
 //   npm run demo
@@ -32,13 +32,14 @@ async function build() {
       for (const m of [...list].sort((a, b) => b.hours - a.hours)) {
         const date = new Date(data.time(m));
         const to = m.to || [{ name: acc.name, address: acc.email }];
+        const messageId = m.messageId || `<${p}-${box.uidNext}@fake>`;
         const raw = await new MailComposer({
           from: m.from,
           to,
           subject: m.subject,
           text: m.text,
           date,
-          messageId: `<${p}-${box.uidNext}@fake>`,
+          messageId, inReplyTo: m.inReplyTo, references: m.references,
           attachments: m.attachments || [],
         })
           .compile()
@@ -64,7 +65,7 @@ async function build() {
           size: raw.length,
           internalDate: date,
           bodyStructure,
-          envelope: { date, subject: m.subject, from: [m.from], to, cc: [], messageId: `<${p}-${box.uidNext - 1}@fake>`, inReplyTo: '' },
+          envelope: { date, subject: m.subject, from: [m.from], to, cc: [], messageId, inReplyTo: m.inReplyTo || '' },
         });
       }
       server[acc.id][p] = box;

@@ -42,15 +42,23 @@ function render() {
   const g = aiGroups();
   const waiting = g.reply.length + g.todo.length;
   const running = state.triage.status.state === 'running';
-  const today = navItem({ label: '邮件总览', iconName: 'sparkle', active: state.view.type === 'ai', n: waiting, cls: 'nav-today' });
+  const today = navItem({ label: '邮件总览', iconName: 'overview', active: state.view.type === 'ai', n: waiting, cls: 'nav-today' });
   if (running) today.appendChild(h('<span class="mini-spin"></span>'));
-  today.onclick = () => setView({ type: 'ai' });
+  today.onclick = () => {
+    if (state.view.type !== 'ai') return setView({ type: 'ai' });
+    state.briefList = false;
+    state.selected.clear();
+    state.current = null;
+    bus.emit('clear-search');
+    bus.emit('messages');
+    bus.emit('reader');
+  };
   box.appendChild(today);
 
   const totalUnread = Object.values(state.unread).reduce((a, b) => a + b, 0);
   const smart = [
     { kind: 'inbox', label: '全部收件箱', iconName: 'inboxes', n: totalUnread },
-    { kind: 'unread', label: '未读', iconName: 'dot', n: 0 },
+    { kind: 'unread', label: '未读', iconName: 'mail', n: 0 },
     { kind: 'flagged', label: '星标', iconName: 'star', n: 0 },
   ];
   for (const s of smart) {

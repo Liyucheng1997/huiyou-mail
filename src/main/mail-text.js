@@ -82,13 +82,14 @@ function findTextPart(node) {
   return walk(node) || html;
 }
 
-function hasAttachments(node) {
-  if (!node) return false;
-  if (node.childNodes && node.childNodes.length) return node.childNodes.some(hasAttachments);
-  if (node.disposition === 'attachment') return true;
-  const name = (node.dispositionParameters && node.dispositionParameters.filename) || (node.parameters && node.parameters.name);
-  if (name && !/^text\//.test(node.type) && !(node.disposition === 'inline' && node.id)) return true;
-  return false;
+// IMAP 列表只存文件名提示，下载时必须使用解析原信后得到的附件序号。
+function attachmentNames(node) {
+  if (!node) return [];
+  const name = node.dispositionParameters?.filename || node.parameters?.name;
+  if (node.disposition === 'attachment') return [name || '未命名附件'];
+  if (node.childNodes?.length) return node.childNodes.flatMap(attachmentNames);
+  // 有些客户端把图片标记为 inline，或只给文本附件设置文件名。
+  return name ? [name] : [];
 }
 
 // ---------- 大邮件的“精简版” ----------
@@ -236,4 +237,4 @@ function sortFolders(list) {
   return list.sort((a, b) => rank(a) - rank(b) || a.path.localeCompare(b.path, 'zh-CN'));
 }
 
-module.exports = { makeSnippet, findTextPart, hasAttachments, htmlToText, guessSpecial, sortFolders, SPECIAL_NAMES, litePlan, buildLite, decodePart };
+module.exports = { makeSnippet, findTextPart, attachmentNames, hasAttachments: (node) => attachmentNames(node).length > 0, htmlToText, guessSpecial, sortFolders, SPECIAL_NAMES, litePlan, buildLite, decodePart };

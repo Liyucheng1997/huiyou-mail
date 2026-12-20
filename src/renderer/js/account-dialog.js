@@ -137,7 +137,7 @@ export async function openAccountDialog(existing = null) {
       : '';
     oauthBtn.className = `btn oauth-btn ${isEdit ? '' : 'btn-primary'}`;
     if (!waiting) oauthBtn.innerHTML = `${icon('shield', 15)}${signedIn ? `重新登录 ${oauthName()}` : `使用 ${oauthName()} 账号登录`}`;
-    content.querySelector('.oauth-note').textContent = `会在浏览器里打开 ${oauthName()} 的登录页，授权后自动回到汇邮。不需要应用专用密码，密码也不会经过汇邮。`;
+    content.querySelector('.oauth-note').textContent = `会在浏览器里打开 ${oauthName()} 的登录页，授权后自动回到驿站。不需要应用专用密码，密码也不会经过驿站。`;
     checkConfigured();
   };
 

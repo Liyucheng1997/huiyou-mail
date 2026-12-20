@@ -100,12 +100,12 @@ function decodeIdToken(token) {
 }
 
 // ---------- 浏览器授权 ----------
-const PAGE = (ok, text) => `<!doctype html><meta charset="utf-8"><title>汇邮</title>
-<style>body{margin:0;height:100vh;display:grid;place-items:center;background:#f5f5f7;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#1d1d1f}
+const PAGE = (ok, text) => `<!doctype html><meta charset="utf-8"><title>驿站</title>
+<style>body{margin:0;height:100vh;display:grid;place-items:center;background:#f5f8f7;font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#1d1d1f}
 .c{background:#fff;border-radius:20px;padding:40px 48px;text-align:center;box-shadow:0 1px 2px rgba(0,0,0,.04),0 4px 16px rgba(0,0,0,.04);max-width:420px}
-.i{width:48px;height:48px;border-radius:50%;margin:0 auto 16px;display:grid;place-items:center;color:#fff;font-size:24px;background:${ok ? '#0071e3' : '#d70015'}}
+.i{width:48px;height:48px;border-radius:50%;margin:0 auto 16px;display:grid;place-items:center;color:#fff;font-size:24px;background:${ok ? '#08796c' : '#d70015'}}
 h1{font-size:22px;font-weight:600;letter-spacing:-.02em;margin:0 0 8px}p{color:#6e6e73;margin:0;line-height:1.6}
-@media(prefers-color-scheme:dark){body{background:#000;color:#f5f5f7}.c{background:#1c1c1e}p{color:#a1a1a6}}</style>
+@media(prefers-color-scheme:dark){body{background:#0d1d20;color:#f5f8f7}.c{background:#162a2e}p{color:#a1a1a6}}</style>
 <div class="c"><div class="i">${ok ? '✓' : '!'}</div><h1>${ok ? '已登录' : '登录没有完成'}</h1><p>${text}</p></div>`;
 
 // 在本机随机端口上等授权回调；Microsoft 用 localhost，浏览器可能走 IPv6，所以两个地址都监听
@@ -123,15 +123,15 @@ function loopback(state, host) {
       }
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
       if (q.get('state') !== state) {
-        res.end(PAGE(false, '这次回调和汇邮发起的登录对不上，请回到汇邮重新点“登录”。'));
+        res.end(PAGE(false, '这次回调和驿站发起的登录对不上，请回到驿站重新点“登录”。'));
         return;
       }
       if (q.has('error')) {
-        res.end(PAGE(false, q.get('error') === 'access_denied' ? '你取消了授权。可以关闭这个页面，回到汇邮重试。' : '授权失败，可以关闭这个页面，回到汇邮查看原因。'));
+        res.end(PAGE(false, q.get('error') === 'access_denied' ? '你取消了授权。可以关闭这个页面，回到驿站重试。' : '授权失败，可以关闭这个页面，回到驿站查看原因。'));
         settle.rej(codeError(describe({ error: q.get('error'), error_description: q.get('error_description') }, host.provider), { oauthError: q.get('error') }));
         return;
       }
-      res.end(PAGE(true, '可以关闭这个页面，回到汇邮了。'));
+      res.end(PAGE(true, '可以关闭这个页面，回到驿站了。'));
       settle.res(q.get('code'));
     };
     const servers = [http.createServer(onRequest)];
