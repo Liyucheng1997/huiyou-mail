@@ -1,10 +1,11 @@
 // 驿站 主进程：窗口、托盘、IPC、定时同步、新邮件通知。
-const { app, BrowserWindow, ipcMain, shell, dialog, Tray, Menu, Notification, nativeImage, nativeTheme, powerMonitor } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, Tray, Menu, Notification, nativeImage, nativeTheme, powerMonitor, screen } = require('electron');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const APP_NAME = '驿站';
+const APP_ID = 'io.github.liyucheng1997.huiyou-mail';
 // 新旧安装版共用原配置目录和应用 ID。改显示名不能切换账户、凭据或缓存。
 const userData = process.env.HUIYOU_USER_DATA || path.join(app.getPath('appData'), 'Huiyou Mail');
 app.setPath('userData', userData);
@@ -22,7 +23,7 @@ const updater = require('./update-service');
 const isDev = process.argv.includes('--dev');
 // 任务栏按这个 ID 归组并缓存图标。开发时跑的是 electron.exe（Electron 图标），
 // 用不同的 ID，免得 Windows 把安装版的任务栏图标记成 Electron 的
-app.setAppUserModelId(app.isPackaged ? 'io.github.liyucheng1997.huiyou-mail' : 'io.github.liyucheng1997.huiyou-mail.dev');
+app.setAppUserModelId(app.isPackaged ? APP_ID : APP_ID + '.dev');
 
 let win = null;
 let tray = null;
@@ -35,8 +36,9 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', () => showWindow());
 }
 
-// 窗口 / 任务栏用多尺寸 ICO（Windows 下更清晰），托盘和通知用 PNG
+// Windows 按系统 DPI 从 ICO 读取窗口和托盘各自需要的尺寸。通知正文仍用 PNG。
 const iconPath = (ext = 'png') => path.join(__dirname, '..', '..', 'build', `icon.${ext}`);
+const windowIcon = iconPath(process.platform === 'win32' ? 'ico' : 'png');
 
 function send(channel, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
@@ -63,7 +65,7 @@ function createWindow() {
     minHeight: 520,
     show: false,
     title: APP_NAME,
-    icon: iconPath(process.platform === 'win32' ? 'ico' : 'png'),
+    icon: windowIcon,
     backgroundColor: isDark() ? '#0d1d20' : '#f5f8f7',
     titleBarStyle: 'hidden',
     titleBarOverlay: titleColors(isDark()),
@@ -133,8 +135,14 @@ function showWindow() {
 }
 
 function createTray() {
-  const img = nativeImage.createFromPath(iconPath()).resize({ width: 16, height: 16 });
-  tray = new Tray(img);
+  if (process.platform === 'win32') {
+    tray = new Tray(windowIcon);
+    screen.on('display-metrics-changed', (_event, _display, metrics) => {
+      if (metrics.includes('scaleFactor') && !tray.isDestroyed()) tray.setImage(windowIcon);
+    });
+  } else {
+    tray = new Tray(nativeImage.createFromPath(iconPath()).resize({ width: 16, height: 16 }));
+  }
   tray.setToolTip(APP_NAME);
   tray.setContextMenu(
     Menu.buildFromTemplate([
@@ -401,11 +409,11 @@ function registerIpc() {
 app.whenReady().then(() => {
   if (!app.requestSingleInstanceLock()) return;
   Menu.setApplicationMenu(null);
-  // 旧版的登录项指向 Huiyou Mail.exe，升级后将它更新为当前程序。
-  if (app.isPackaged && !process.env.PORTABLE_EXECUTABLE_DIR && process.platform === 'win32' && store.settings.get().openAtLogin) {
-    const args = ['--hidden'];
+  if (app.isPackaged && !process.env.PORTABLE_EXECUTABLE_DIR && process.platform === 'win32') {
     const oldPath = path.join(path.dirname(process.execPath), 'Huiyou Mail.exe');
-    if (app.getLoginItemSettings({ path: oldPath, args }).openAtLogin) {
+    require('./windows-shortcuts').removeStaleShortcuts(app.getPath('appData'), oldPath, APP_ID);
+    const args = ['--hidden'];
+    if (store.settings.get().openAtLogin && app.getLoginItemSettings({ path: oldPath, args }).openAtLogin) {
       app.setLoginItemSettings({ openAtLogin: true, args });
     }
   }

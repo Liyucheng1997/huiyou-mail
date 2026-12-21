@@ -3,6 +3,8 @@ const { app } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const dns = require('dns');
+const net = require('net');
 const { ImapFlow } = require('imapflow');
 const nodemailer = require('nodemailer');
 const MailComposer = require('nodemailer/lib/mail-composer');
@@ -105,6 +107,11 @@ function isAuthFailure(err) {
 }
 
 function friendlyError(err, acc = null) {
+  // 依次连几个地址都失败时，Node 抛 AggregateError，自己没有说明，原因在 errors 里
+  if (err && !err.message && Array.isArray(err.errors) && err.errors.length) {
+    const inner = err.errors.find((e) => !/ENETUNREACH|EHOSTUNREACH/.test(e && e.code)) || err.errors[0];
+    return friendlyError(Object.assign(inner, { code: inner.code || err.code }), acc);
+  }
   const msg = String((err && (err.responseText || err.message)) || err || '未知错误');
   if (err && (err.reauth || err.noClient || err.network)) return err.message;
   if (isAuthFailure(err) && acc && acc.auth === 'oauth2') {
@@ -1129,14 +1136,29 @@ async function createFolder(accountId, name) {
 }
 
 // ---------- 发信 ----------
-function smtpTransport(acc, cred) {
+// nodemailer 自己查 DNS 时，只要网卡上有本地链路 IPv6（fe80::）就当这台电脑能走 IPv6：
+// smtp.126.com 这类同时有 IPv6 记录的服务器，会先连 IPv6（ENETUNREACH），轮到 IPv4 时又只给 250 毫秒，
+// 全部失败后报一个没有说明的 AggregateError。改用系统解析（只给本机真能用的地址），直接连 IP，证书仍按主机名校验。
+async function smtpAddress(host) {
+  if (!host || net.isIP(host)) return { host };
+  try {
+    const list = await dns.promises.lookup(host, { all: true });
+    const pick = list.find((a) => a.family === 4) || list[0];
+    if (pick) return { host: pick.address, servername: host };
+  } catch {}
+  return { host };
+}
+
+async function smtpTransport(acc, cred) {
   const auth = authOf(acc, cred);
+  const target = await smtpAddress(acc.smtp.host);
   return nodemailer.createTransport({
-    host: acc.smtp.host,
+    host: target.host,
+    servername: target.servername,
     port: Number(acc.smtp.port) || 465,
     secure: !!acc.smtp.secure,
     auth: auth.accessToken ? { type: 'OAuth2', user: auth.user, accessToken: auth.accessToken } : auth,
-    tls: { rejectUnauthorized: !acc.allowInsecure },
+    tls: { rejectUnauthorized: !acc.allowInsecure, servername: target.servername },
     connectionTimeout: 30000,
   });
 }
@@ -1219,7 +1241,7 @@ async function send(draft) {
   const archived = await node.build(); // 同一个 Message-ID 的存档版本
   let transport;
   try {
-    transport = smtpTransport(acc, await credentials(acc));
+    transport = await smtpTransport(acc, await credentials(acc));
     const recipients = [draft.to, draft.cc, draft.bcc].flat().filter(Boolean).map((r) => (typeof r === 'string' ? r : r.address));
     await transport.sendMail({ envelope: { from: senderAddress(acc, draft), to: recipients }, raw });
   } catch (err) {
@@ -1275,7 +1297,7 @@ async function testAccount(acc, cred) {
       await client.logout();
     } catch {}
   }
-  const transport = smtpTransport(acc, cred);
+  const transport = await smtpTransport(acc, cred);
   try {
     await transport.verify();
   } catch (err) {
