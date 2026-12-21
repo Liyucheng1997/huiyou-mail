@@ -112,6 +112,29 @@ const PROVIDERS = {
     help: '微软已关闭 Outlook / Hotmail 个人账户的密码登录，请用上面的“使用 Microsoft 账号登录”。工作或学校账户如果管理员仍允许密码登录，也可以填密码。',
     helpUrl: 'https://outlook.live.com/',
   },
+  // 意大利认证邮箱（PEC）。公司自有域名的 PEC 认不出域名，靠 MX 记录（mx 字段）识别托管商。
+  pecAruba: {
+    name: 'Aruba PEC',
+    domains: ['pec.it'],
+    mx: ['pec.aruba.it'],
+    imap: { host: 'imaps.pec.aruba.it', port: 993, secure: true },
+    smtp: { host: 'smtps.pec.aruba.it', port: 465, secure: true },
+    saveSent: true,
+    passwordLabel: 'PEC 密码',
+    help: '用户名是完整的 PEC 地址，密码就是登录 Aruba PEC 网页版的密码，不需要另外开启 IMAP。每发一封信，服务器会回两封回执（accettazione / consegna）；收到的 PEC 原信在附件 postacert.eml 里。',
+    helpUrl: 'https://webmail.pec.it/',
+  },
+  pecLegalmail: {
+    name: 'Legalmail PEC',
+    domains: ['legalmail.it'],
+    mx: ['cert.legalmail.it'],
+    imap: { host: 'mbox.cert.legalmail.it', port: 993, secure: true },
+    smtp: { host: 'sendm.cert.legalmail.it', port: 465, secure: true },
+    saveSent: true,
+    passwordLabel: 'PEC 密码',
+    help: '用户名是完整的 PEC 地址，密码就是登录 Legalmail 网页版的密码。每发一封信，服务器会回两封回执（accettazione / consegna）；收到的 PEC 原信在附件 postacert.eml 里。',
+    helpUrl: 'https://www.legalmail.it/',
+  },
   custom: {
     name: '其他邮箱（IMAP）',
     domains: [],
@@ -130,6 +153,24 @@ function detect(email) {
   return domain ? 'custom' : null;
 }
 
+// 域名认不出时查 MX：公司自有域名的 PEC（如 xxx@pec.公司.it）多数托管在 Aruba
+async function detectByMx(email) {
+  const id = detect(email);
+  if (id !== 'custom') return id;
+  const domain = String(email).split('@')[1].toLowerCase().trim();
+  try {
+    const records = await Promise.race([
+      require('dns').promises.resolveMx(domain),
+      new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4000)),
+    ]);
+    const hosts = records.map((r) => String(r.exchange).toLowerCase().replace(/\.$/, ''));
+    for (const [pid, p] of Object.entries(PROVIDERS)) {
+      if ((p.mx || []).some((m) => hosts.some((h) => h === m || h.endsWith('.' + m)))) return pid;
+    }
+  } catch {}
+  return id;
+}
+
 // 自定义域名的猜测：imap.<domain> / smtp.<domain>
 function guess(email) {
   const domain = String(email || '').split('@')[1]?.toLowerCase().trim() || '';
@@ -139,4 +180,4 @@ function guess(email) {
   };
 }
 
-module.exports = { PROVIDERS, detect, guess };
+module.exports = { PROVIDERS, detect, detectByMx, guess };

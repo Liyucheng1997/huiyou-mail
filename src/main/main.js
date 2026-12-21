@@ -252,8 +252,8 @@ function registerIpc() {
   handle('state:set', (patch) => store.state.set(patch));
 
   handle('providers:list', () => providers.PROVIDERS);
-  handle('providers:detect', (email) => {
-    const id = providers.detect(email);
+  handle('providers:detect', async (email) => {
+    const id = await providers.detectByMx(email);
     return { id, guess: providers.guess(email) };
   });
 

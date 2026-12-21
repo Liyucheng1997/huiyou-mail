@@ -1,6 +1,6 @@
 {
   "name": "huiyou-mail",
-  "version": "1.8.2",
+  "version": "1.8.3",
   "description": "驿站 - 把 Gmail、QQ、163、iCloud 等多个邮箱汇到一处，由 AI 每天替你读信、分类、起草回复的桌面邮件客户端",
   "author": "Yucheng LI",
   "license": "MIT",
