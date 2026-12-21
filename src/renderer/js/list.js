@@ -1,5 +1,5 @@
 // 邮件列表：按日期分组，未读蓝点、星标、附件、账户标记；支持多选、右键菜单、拖到文件夹
-import { $, h, escapeHtml, bus, shortDate, dayGroup, displayName, initials, msgKey } from './util.js';
+import { $, h, escapeHtml, bus, shortDate, dayGroup, displayName, initials, msgKey, pecInfo, pecTag } from './util.js';
 import { attachmentBadge } from './attachments.js';
 import { icon } from './icons.js';
 import {
@@ -131,6 +131,7 @@ function rowHtml(m) {
   const avatarOf = sentFolder ? (m.to || [])[0] : m.from;
   // AI 认为还等着你的（要回复 / 要处理），在普通列表里也标出来
   const waiting = m.ai && !aiDone(m) && (m.ai.category === 'reply' || m.ai.category === 'todo');
+  const pec = pecInfo(m.subject);
   return `<div class="mrow ${m.seen ? '' : 'unread'} ${state.selected.has(key) ? 'selected' : ''}" data-key="${escapeHtml(key)}" draggable="true">
     <span class="mrow-dot"></span>
     <span class="avatar">${escapeHtml(initials(avatarOf))}</span>
@@ -144,7 +145,8 @@ function rowHtml(m) {
       </div>
       <div class="mrow-line2">
         ${waiting ? `<span class="ai-tag cat-${m.ai.category}" title="${escapeHtml(m.ai.summary)}">${catOf(m.ai.category).short}</span>` : ''}
-        <span class="mrow-subject">${escapeHtml(m.subject || '(无主题)')}</span>
+        ${pecTag(pec)}
+        <span class="mrow-subject">${escapeHtml((pec ? pec.rest : m.subject) || '(无主题)')}</span>
         <button class="mrow-star ${m.flagged ? 'on' : ''}" data-a="star" title="星标">${icon('star', 14)}</button>
       </div>
       <div class="mrow-snippet">${escapeHtml(m.snippet || '')}</div>
@@ -163,6 +165,8 @@ function aiRowHtml(m) {
   const a = m.ai;
   const done = aiDone(m);
   const meta = [];
+  const pec = pecInfo(m.subject);
+  if (pec) meta.push(pecTag(pec));
   if (a.risk) meta.push(`<span class="ai-meta danger"><span class="state-dot danger"></span>疑似钓鱼</span>`);
   if (!done && a.priority === 'high' && !a.risk) meta.push(`<span class="ai-meta warn"><span class="state-dot warning"></span>尽快</span>`);
   if (a.deadline) meta.push(`<span class="ai-meta due">${icon('clock', 12)}${escapeHtml(a.deadline)}</span>`);

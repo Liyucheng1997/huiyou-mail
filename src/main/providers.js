@@ -120,9 +120,10 @@ const PROVIDERS = {
     imap: { host: 'imaps.pec.aruba.it', port: 993, secure: true },
     smtp: { host: 'smtps.pec.aruba.it', port: 465, secure: true },
     saveSent: true,
-    passwordLabel: 'PEC 密码',
-    help: '用户名是完整的 PEC 地址，密码就是登录 Aruba PEC 网页版的密码，不需要另外开启 IMAP。每发一封信，服务器会回两封回执（accettazione / consegna）；收到的 PEC 原信在附件 postacert.eml 里。',
-    helpUrl: 'https://webmail.pec.it/',
+    passwordLabel: '客户端密码',
+    help: '网页版登录密码在这里用不了，要填 Aruba 生成的“邮件客户端密码”：Aruba PEC 网页版 → 配置设置 → 密码一栏点“管理PEC帐户”生成（意大利语界面叫 password per programmi di posta）。收到的 PEC 原信在附件 postacert.eml 里，每发一封信还会收到两封回执。',
+    authFail: '登录失败：要填 Aruba 生成的“邮件客户端密码”，网页版登录密码不行。在 Aruba PEC 网页版 → 配置设置 → 密码一栏点“管理PEC帐户”生成',
+    helpUrl: 'https://guide.pec.it/',
   },
   pecLegalmail: {
     name: 'Legalmail PEC',
@@ -132,7 +133,8 @@ const PROVIDERS = {
     smtp: { host: 'sendm.cert.legalmail.it', port: 465, secure: true },
     saveSent: true,
     passwordLabel: 'PEC 密码',
-    help: '用户名是完整的 PEC 地址，密码就是登录 Legalmail 网页版的密码。每发一封信，服务器会回两封回执（accettazione / consegna）；收到的 PEC 原信在附件 postacert.eml 里。',
+    help: '用户名是完整的 PEC 地址，密码一般就是 Legalmail 网页版的登录密码；开启了两步验证的，要用 Legalmail 里为邮件客户端生成的密码。收到的 PEC 原信在附件 postacert.eml 里，每发一封信还会收到两封回执。',
+    authFail: '登录失败：请确认 PEC 密码正确；开启了两步验证的，要用 Legalmail 为邮件客户端生成的密码',
     helpUrl: 'https://www.legalmail.it/',
   },
   custom: {

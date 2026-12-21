@@ -134,6 +134,14 @@
 .mrow:hover .mrow-actions { opacity: 1; pointer-events: auto; }
 .mrow-actions .icon-btn { width: 28px; height: 28px; }
 .tag-draft { color: var(--danger); font-weight: 500; margin-right: 6px; }
+/* PEC 回执 / 认证邮件 */
+.pec-tag { flex: none; font-size: 11px; font-weight: 600; line-height: 18px; padding: 0 7px; border-radius: 99px; white-space: nowrap; }
+.pec-ok { color: var(--success); background: var(--success-bg); }
+.pec-pec { color: var(--primary); background: var(--primary-soft); }
+.pec-warn { color: var(--warning); background: var(--warning-bg); }
+.pec-bad { color: var(--danger); background: var(--danger-bg); }
+.pec-bar { display: flex; align-items: flex-start; gap: 10px; margin: 0 0 12px; padding: 9px 14px; border-radius: 12px; background: var(--panel-2); font-size: 12.5px; line-height: 1.6; color: var(--text-2); }
+.pec-bar .pec-tag { margin-top: 1px; }
 [data-density='compact'] .mrow { padding-top: 7px; padding-bottom: 7px; }
 [data-density='compact'] .mrow-snippet { display: none; }
 [data-density='compact'] .avatar { width: 30px; height: 30px; font-size: 12px; }

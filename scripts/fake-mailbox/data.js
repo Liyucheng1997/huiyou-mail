@@ -110,6 +110,29 @@ const inbox1 = [
 ];
 
 const inbox2 = [
+  // PEC：一封认证邮件，加上自己发出那封的受理、送达回执（主题前缀和真实 PEC 一样）
+  {
+    from: { name: 'Per conto di: protocollo@pec.comune-example.it', address: 'posta-certificata@pec.aruba.it' },
+    subject: 'POSTA CERTIFICATA: Comunicazione esito pratica n. 4471',
+    text: 'Messaggio di posta certificata\n\nIl giorno 18/12/2026 alle ore 10:12:40 (+0100) il messaggio "Comunicazione esito pratica n. 4471" e\' stato inviato da "protocollo@pec.comune-example.it" indirizzato a: wei.li@uni-example.it\nIl messaggio originale e\' incluso in allegato.',
+    hours: 1,
+    seen: false,
+    attachments: [{ filename: 'postacert.eml', content: Buffer.from('Subject: Comunicazione esito pratica n. 4471\r\n\r\nLa pratica n. 4471 e\' stata accolta.\r\n'), contentType: 'message/rfc822' }],
+  },
+  {
+    from: { name: 'Posta Certificata Legalmail', address: 'posta-certificata@legalmail.it' },
+    subject: 'CONSEGNA: Richiesta documenti pratica n. 4471',
+    text: 'Ricevuta di avvenuta consegna\n\nIl giorno 18/12/2026 alle ore 09:30:07 (+0100) il messaggio "Richiesta documenti pratica n. 4471" proveniente da "wei.li@uni-example.it" ed indirizzato a "protocollo@pec.comune-example.it" e\' stato consegnato nella casella di destinazione.',
+    hours: 4,
+    seen: true,
+  },
+  {
+    from: { name: 'posta-certificata', address: 'posta-certificata@pec.aruba.it' },
+    subject: 'ACCETTAZIONE: Richiesta documenti pratica n. 4471',
+    text: '-- Ricevuta di accettazione --\n\nIl giorno 18/12/2026 alle ore 09:30:05 (+0100) il messaggio "Richiesta documenti pratica n. 4471" proveniente da "wei.li@uni-example.it" ed indirizzato a: protocollo@pec.comune-example.it e\' stato accettato dal sistema ed inoltrato.',
+    hours: 4.01,
+    seen: true,
+  },
   {
     from: { name: 'Prof. Giulia Rossi', address: 'giulia.rossi@uni-example.it' },
     subject: 'Thesis draft - comments and next meeting',

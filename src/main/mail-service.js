@@ -11,6 +11,7 @@ const MailComposer = require('nodemailer/lib/mail-composer');
 const { simpleParser } = require('mailparser');
 const store = require('./store');
 const oauth = require('./oauth');
+const { PROVIDERS } = require('./providers');
 const { makeSnippet, findTextPart, attachmentNames, guessSpecial, sortFolders, SPECIAL_NAMES, litePlan, buildLite, decodePart } = require('./mail-text');
 
 const INITIAL_COUNT = 150; // 第一次同步一个文件夹时拉取的邮件数
@@ -118,6 +119,8 @@ function friendlyError(err, acc = null) {
     const name = (oauth.PROVIDERS[acc.oauthProvider] || {}).name || '';
     return `${name} 拒绝了登录：授权可能已失效，或网页版邮箱没有开启 IMAP，请在账户设置里重新登录`;
   }
+  const authFail = acc && (PROVIDERS[acc.provider] || {}).authFail;
+  if (isAuthFailure(err) && authFail) return authFail;
   if (isAuthFailure(err)) return '登录失败：请确认使用的是授权码 / 应用专用密码，并已在网页版开启 IMAP/SMTP';
   if (/Unsafe Login/i.test(msg)) return '网易拦截了这次登录（Unsafe Login），请在网页版邮箱里确认已开启 IMAP 服务';
   if (/ENOTFOUND|EAI_AGAIN/.test(msg)) return '找不到服务器，请检查服务器地址和网络';

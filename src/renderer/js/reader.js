@@ -1,5 +1,5 @@
 // 阅读区：工具栏、邮件头、正文（沙箱 iframe，默认拦截远程图片）、附件
-import { $, h, escapeHtml, bus, longDate, displayName, initials, msgKey } from './util.js';
+import { $, h, escapeHtml, bus, longDate, displayName, initials, msgKey, pecInfo, pecTag } from './util.js';
 import { icon } from './icons.js';
 import { state, api, findMessage, selectedMessages, setFlags, toggleSeen, toggleFlag, trash, archive, spam, move, folderOf, accountById, accountColorIndex, CATS, catOf, aiDone, markDone, setCategory } from './state.js';
 import { toast, menuAt } from './ui.js';
@@ -62,6 +62,8 @@ async function render() {
   // 先用摘要把邮件头画出来，正文下载完再补上
   body.innerHTML = '';
   body.appendChild(headerEl(summary, null));
+  const pec = pecInfo(summary.subject);
+  if (pec) body.appendChild(h(`<div class="pec-bar">${pecTag(pec)}<span>${escapeHtml(pec.tip)}</span></div>`));
   // AI 的摘要不用等正文：先放上来
   const card = aiCardEl(summary);
   if (card) body.appendChild(card);
@@ -82,7 +84,7 @@ async function render() {
   loading.remove();
   body.querySelector('.reader-head').replaceWith(headerEl(summary, msg));
   const files = h('<div class="reader-files"></div>');
-  body.querySelector('.reader-head').after(files);
+  (body.querySelector('.pec-bar') || body.querySelector('.reader-head')).after(files);
   if (msg.attachments.length) files.appendChild(attachmentsEl(msg));
   // 正文放在一个固定的容器里：“显示图片”会替换里面的元素，翻译栏切换原文 / 译文时只管这个容器
   const original = h('<div class="original"></div>');

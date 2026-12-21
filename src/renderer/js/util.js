@@ -84,7 +84,33 @@ export function fmtSize(n) {
 
 export function displayName(a) {
   if (!a) return '';
-  return a.name || (a.address ? a.address.split('@')[0] : '');
+  // PEC 转来的信，发件人名是“Per conto di: 真正的发件地址”
+  const name = (a.name || '').replace(/^Per conto di:\s*/, '');
+  return name || (a.address ? a.address.split('@')[0] : '');
+}
+
+// 意大利认证邮箱（PEC）的回执和认证邮件：主题有固定的大写前缀（区分大小写，普通邮件几乎不会这样写）
+const PEC_KINDS = [
+  ['ACCETTAZIONE: ', '已受理', 'ok', 'PEC 受理回执：你的 PEC 服务商已受理并发出这封信。对方邮箱收下后，还会再来一封送达回执。'],
+  ['CONSEGNA: ', '已送达', 'ok', 'PEC 送达回执：这封信已送达对方的 PEC 邮箱。回执带数字签名，有法律效力，建议保留。'],
+  ['POSTA CERTIFICATA: ', 'PEC', 'pec', 'PEC 认证邮件：发件人和原信由 PEC 服务商认证，原信完整地放在附件 postacert.eml 里。'],
+  ['AVVISO DI NON ACCETTAZIONE: ', '未受理', 'bad', 'PEC 不受理通知：你的 PEC 服务商没有发出这封信，原因写在下面的正文里。'],
+  ['AVVISO DI MANCATA CONSEGNA: ', '未送达', 'bad', 'PEC 未送达通知：这封信没能送到对方邮箱，原因写在下面的正文里。'],
+  ['PREAVVISO DI MANCATA CONSEGNA: ', '送达延迟', 'warn', 'PEC 送达预警：12 小时内还没送到对方邮箱，之后可能会收到未送达通知。'],
+  ['PRESA IN CARICO: ', '已接收', 'ok', 'PEC 接收回执：对方的 PEC 服务商已接收这封信。'],
+  ['ANOMALIA MESSAGGIO: ', 'PEC 异常', 'warn', 'PEC 异常：这封信没能通过 PEC 认证检查，内容可能不完整或被改动过，原信在附件里。'],
+  ['AVVISO DI RILEVAZIONE VIRUS: ', '含病毒', 'bad', 'PEC 病毒通知：服务商在这封信里发现了病毒，没有送出。'],
+];
+export function pecInfo(subject) {
+  const s = String(subject || '');
+  for (const [prefix, label, tone, tip] of PEC_KINDS) {
+    if (s.startsWith(prefix)) return { label, tone, tip, rest: s.slice(prefix.length) };
+  }
+  return null;
+}
+
+export function pecTag(pec) {
+  return pec ? `<span class="pec-tag pec-${pec.tone}" title="${escapeHtml(pec.tip)}">${escapeHtml(pec.label)}</span>` : '';
 }
 
 export function initials(a) {
