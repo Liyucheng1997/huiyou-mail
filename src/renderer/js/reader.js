@@ -93,6 +93,11 @@ async function render() {
   body.appendChild(translator.bar);
   body.appendChild(translator.view);
   body.appendChild(original);
+  if (msg.pec) {
+    const tip = body.querySelector('.pec-bar > span:last-child');
+    if (tip) tip.textContent = 'PEC 认证邮件：下面就是对方发来的原信，已从附件 postacert.eml 里取出，发件人和内容都经过 PEC 服务商认证。服务商的说明和认证文件在最下面。';
+    body.appendChild(pecEnvelopeEl(msg));
+  }
   opened.thread = conversation(msg);
   loadThread(opened.thread, body, seq);
 }
@@ -357,6 +362,19 @@ function headerEl(summary, msg) {
       </div>
     </div>
   </div>`);
+  return el;
+}
+
+// PEC 外层：服务商写的说明和认证文件（postacert.eml、daticert.xml、smime.p7s），默认收起，点开才画
+function pecEnvelopeEl(msg) {
+  const { files, envelopeHtml, envelopePlain } = msg.pec;
+  const el = h(`<details class="pec-envelope"><summary>${icon('chevronDown', 14)}<span>PEC 认证信封：服务商的说明${files.length ? `和 ${files.length} 个认证文件` : ''}</span></summary><div class="pec-envelope-body"></div></details>`);
+  el.addEventListener('toggle', () => {
+    const slot = el.querySelector('.pec-envelope-body');
+    if (!el.open || slot.childElementCount) return;
+    if (files.length) slot.appendChild(attachmentsEl({ ...msg, attachments: files }, '认证文件'));
+    slot.appendChild(contentEl({ ...msg, html: envelopeHtml, plainText: envelopePlain, text: '' }));
+  });
   return el;
 }
 

@@ -882,19 +882,75 @@ async function partContents(accountId, p, uid, stubs, priority = 0) {
   return out;
 }
 
-// 取出几个附件的内容（index 是它在邮件附件列表里的序号）
+// ---------- PEC ----------
+// 意大利认证邮件（PEC）：别人发来的原信被整封放进附件 postacert.eml，外层正文只是服务商的说明，
+// 另带 daticert.xml（传输记录）和 smime.p7s（签名）。读信时把原信解出来当正文和附件显示。
+// 原信里的附件用 "pec:序号" 标识，和外层附件的数字序号区分开。
+const PEC_INNER = 'pec:';
+
+async function pecOriginal(accountId, p, uid, list, priority) {
+  const a = list.find((x) => /^postacert\.eml$/i.test(x.filename || ''));
+  if (!a) return null;
+  const content = stubPart(a) ? (await partContents(accountId, p, uid, [a], priority)).get(stubPart(a)) : a.content;
+  if (!content || !content.length) return null;
+  return simpleParser(content, { skipTextToHtml: false, keepCidLinks: true });
+}
+
+// 取出几个附件的内容（index 是它在邮件附件列表里的序号；"pec:序号" 是 PEC 原信里的附件）
 async function loadAttachments(accountId, p, uid, indexes, priority = 0) {
   const mail = await simpleParser(await rawMessage(accountId, p, uid, priority), { keepCidLinks: true });
-  const picked = indexes.map((index) => ({ index, a: mail.attachments[index] }));
-  if (picked.some(({ a }) => !a)) throw new Error('原邮件中找不到选中的附件，请重新打开原信确认。');
+  const isInner = (i) => typeof i === 'string' && i.startsWith(PEC_INNER);
+  const missing = () => new Error('原邮件中找不到选中的附件，请重新打开原信确认。');
+  const picked = indexes.filter((i) => !isInner(i)).map((index) => ({ index, a: mail.attachments[index] }));
+  if (picked.some(({ a }) => !a)) throw missing();
   const stubs = picked.map((x) => x.a).filter(stubPart);
   const got = stubs.length ? await partContents(accountId, p, uid, stubs, priority) : new Map();
-  return picked.map(({ index, a }) => ({
+  const out = picked.map(({ index, a }) => ({
     index,
     filename: a.filename || `附件${index + 1}`,
     content: stubPart(a) ? got.get(stubPart(a)) : a.content,
     contentType: a.contentType,
   }));
+  const innerIdx = indexes.filter(isInner);
+  if (innerIdx.length) {
+    const inner = await pecOriginal(accountId, p, uid, mail.attachments || [], priority);
+    for (const index of innerIdx) {
+      const n = Number(index.slice(PEC_INNER.length));
+      const a = inner && inner.attachments && inner.attachments[n];
+      if (!a) throw missing();
+      out.push({ index, filename: a.filename || `附件${n + 1}`, content: a.content, contentType: a.contentType });
+    }
+  }
+  return indexes.map((i) => out.find((x) => x.index === i));
+}
+
+// 把解析好的 PEC 原信整理成阅读区要的样子：正文里引用的内嵌图片换成 data URI
+function pecView(inner) {
+  let html = inner.html || inner.textAsHtml || '';
+  const CID_RE = /\bcid:([^'"\s]{1,256})/g;
+  const citedIds = new Set([...html.matchAll(CID_RE)].map((m) => m[1]));
+  const uris = new Map();
+  const attachments = [];
+  (inner.attachments || []).forEach((a, i) => {
+    const cited = citedIds.has(cidOf(a));
+    if (cited && a.content && a.content.length < INLINE_MAX) {
+      if (!uris.has(cidOf(a))) uris.set(cidOf(a), `data:${a.contentType};base64,${a.content.toString('base64')}`);
+      if (!a.filename && !/^image\//i.test(a.contentType) && a.contentDisposition !== 'attachment') return;
+    }
+    attachments.push({ index: PEC_INNER + i, filename: a.filename || `附件${i + 1}`, contentType: a.contentType, size: a.size || (a.content ? a.content.length : 0), inline: cited });
+  });
+  if (uris.size) html = html.replace(CID_RE, (m, cid) => uris.get(cid) || m);
+  return {
+    subject: inner.subject || '',
+    from: fmtAddrs(inner.from)[0] || { name: '', address: '' },
+    to: fmtAddrs(inner.to),
+    cc: fmtAddrs(inner.cc),
+    date: inner.date ? inner.date.getTime() : 0,
+    html,
+    plainText: !inner.html,
+    text: inner.text || '',
+    attachments,
+  };
 }
 
 const fmtAddrs = (v) => (v ? (Array.isArray(v) ? v : [v]).flatMap((x) => x.value || []).map((a) => ({ name: a.name || '', address: a.address || '' })) : []);
@@ -927,13 +983,24 @@ async function readMessage(accountId, p, uid, priority = 0) {
     const size = part ? (content ? content.length : stubSize(a)) : a.size || a.content.length;
     attachments.push({ index, filename: a.filename || `附件${index + 1}`, contentType: a.contentType, size, inline: cited(a) });
   });
+  if (uris.size) html = html.replace(CID_RE, (m, cid) => uris.get(cid) || m);
+  // PEC 认证邮件：把 postacert.eml 里的原信当正文和附件（翻译、AI、回复引用都用它），
+  // 外层说明和认证文件收进 pec，阅读区折叠显示。解不开就照旧显示外层。
+  let pec = null;
+  if (attachments.some((a) => /^postacert\.eml$/i.test(a.filename))) {
+    try {
+      const inner = await pecOriginal(accountId, p, uid, list, priority);
+      if (inner) pec = pecView(inner);
+    } catch {}
+  }
+  const shown = pec ? pec.attachments : attachments;
   // 旧版摘要缺少文件名，也可能漏记内嵌附件。读到原信后补齐，供下次查看往来时使用。
-  if (attachments.length) {
+  if (shown.length) {
     const folder = loadFolder(accountId, p);
     const summary = folder.messages.find((m) => m.uid === uid);
     if (summary && (!summary.attachments || !summary.attachmentNames?.length)) {
       summary.attachments = true;
-      summary.attachmentNames = attachments.map((a) => a.filename);
+      summary.attachmentNames = shown.map((a) => a.filename);
       try {
         saveFolder(accountId, p, folder);
       } catch {
@@ -941,7 +1008,7 @@ async function readMessage(accountId, p, uid, priority = 0) {
       }
     }
   }
-  if (uris.size) html = html.replace(CID_RE, (m, cid) => uris.get(cid) || m);
+  const replyTo = fmtAddrs(mail.replyTo);
   return {
     accountId,
     path: p,
@@ -951,15 +1018,26 @@ async function readMessage(accountId, p, uid, priority = 0) {
     to: fmtAddrs(mail.to),
     cc: fmtAddrs(mail.cc),
     bcc: fmtAddrs(mail.bcc),
-    replyTo: fmtAddrs(mail.replyTo),
+    // PEC 外层的发件人是服务商（posta-certificata@…），回复要回给原信的发件人
+    replyTo: pec && !replyTo.length && pec.from.address ? [pec.from] : replyTo,
     date: mail.date ? mail.date.getTime() : Date.now(),
     messageId: mail.messageId || '',
     inReplyTo: mail.inReplyTo || '',
     references: Array.isArray(mail.references) ? mail.references : mail.references ? [mail.references] : [],
-    html,
-    plainText: !mail.html, // textAsHtml 由解析器生成，可安全跟随客户端配色
-    text: mail.text || '',
-    attachments,
+    html: pec ? pec.html : html,
+    plainText: pec ? pec.plainText : !mail.html, // textAsHtml 由解析器生成，可安全跟随客户端配色
+    text: pec ? pec.text : mail.text || '',
+    attachments: shown,
+    pec: pec && {
+      subject: pec.subject,
+      from: pec.from,
+      to: pec.to,
+      cc: pec.cc,
+      date: pec.date,
+      envelopeHtml: html,
+      envelopePlain: !mail.html,
+      files: attachments, // postacert.eml、daticert.xml、smime.p7s
+    },
     listUnsubscribe: (mail.headers.get('list-unsubscribe') && JSON.stringify(mail.headers.get('list-unsubscribe'))) || '',
   };
 }

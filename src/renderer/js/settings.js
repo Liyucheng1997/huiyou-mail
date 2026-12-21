@@ -90,9 +90,11 @@ function accounts(main, refresh) {
   main.appendChild(pageHead('ACCOUNTS', '邮箱账户', '密码和授权码用 Windows 系统加密保存在本机，不会上传到任何地方。'));
   const card = h('<div class="set-card"></div>');
   if (!state.accounts.length) card.appendChild(h('<div class="set-empty muted">还没有添加邮箱</div>'));
+  const sortable = state.accounts.length > 1;
   for (const a of state.accounts) {
     const st = state.status[a.id] || {};
-    const el = h(`<div class="acc-row">
+    const el = h(`<div class="acc-row" data-id="${escapeHtml(a.id)}" ${sortable ? 'draggable="true"' : ''}>
+      ${sortable ? `<span class="acc-grip" title="拖动调整顺序">${icon('grip', 16)}</span>` : ''}
       <span class="acc-badge lg acc-c${accountColorIndex(a.id)}">${escapeHtml(([...(a.label || a.name || a.email)][0] || '?').toUpperCase())}</span>
       <div class="acc-text">
         <div class="set-label">${escapeHtml(a.label ? `${a.label} · ${a.email}` : a.email)}</div>
@@ -117,10 +119,48 @@ function accounts(main, refresh) {
     };
     card.appendChild(el);
   }
+  if (sortable) sortAccounts(card, refresh);
   main.appendChild(card);
+  if (sortable) main.appendChild(h('<div class="set-hint muted">按住左边的 ⋮⋮ 上下拖动，可以调整邮箱在侧栏里的顺序。</div>'));
   const add = h(`<button class="btn btn-primary">${icon('plus', 15)}添加邮箱</button>`);
   add.onclick = () => openAccountDialog();
   main.appendChild(h('<div class="set-actions"></div>')).appendChild(add);
+}
+
+// 拖动邮箱行排序：拖的过程中直接挪动这一行，松手后把新顺序存起来（侧栏跟着变）
+function sortAccounts(card, refresh) {
+  let dragging = null;
+  card.addEventListener('dragstart', (e) => {
+    const row = e.target.closest('.acc-row');
+    if (!row) return;
+    dragging = row;
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', row.dataset.id);
+    requestAnimationFrame(() => row.classList.add('dragging'));
+  });
+  card.addEventListener('dragover', (e) => {
+    if (!dragging) return;
+    e.preventDefault();
+    const row = e.target.closest('.acc-row');
+    if (!row || row === dragging) return;
+    const r = row.getBoundingClientRect();
+    card.insertBefore(dragging, e.clientY > r.top + r.height / 2 ? row.nextSibling : row);
+  });
+  card.addEventListener('drop', (e) => e.preventDefault());
+  card.addEventListener('dragend', async () => {
+    if (!dragging) return;
+    dragging.classList.remove('dragging');
+    dragging = null;
+    const ids = [...card.querySelectorAll('.acc-row')].map((r) => r.dataset.id);
+    if (ids.join('\n') === state.accounts.map((a) => a.id).join('\n')) return;
+    try {
+      await api.accounts.reorder(ids);
+      await loadAccounts();
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+    refresh();
+  });
 }
 
 // Gmail / Outlook 的浏览器登录需要用户自己的 OAuth 客户端

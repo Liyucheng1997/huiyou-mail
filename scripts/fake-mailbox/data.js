@@ -117,7 +117,41 @@ const inbox2 = [
     text: 'Messaggio di posta certificata\n\nIl giorno 18/12/2026 alle ore 10:12:40 (+0100) il messaggio "Comunicazione esito pratica n. 4471" e\' stato inviato da "protocollo@pec.comune-example.it" indirizzato a: wei.li@uni-example.it\nIl messaggio originale e\' incluso in allegato.',
     hours: 1,
     seen: false,
-    attachments: [{ filename: 'postacert.eml', content: Buffer.from('Subject: Comunicazione esito pratica n. 4471\r\n\r\nLa pratica n. 4471 e\' stata accolta.\r\n'), contentType: 'message/rfc822' }],
+    // 真正的原信：HTML 正文 + 一个 PDF 附件，整封放在 postacert.eml 里
+    attachments: [
+      {
+        filename: 'postacert.eml',
+        contentType: 'message/rfc822',
+        contentDisposition: 'attachment', // 真实 PEC 也是附件；不写的话会被当成内联展开
+        content: Buffer.from(
+          [
+            'From: Ufficio Protocollo <protocollo@pec.comune-example.it>',
+            'To: wei.li@uni-example.it',
+            'Subject: Comunicazione esito pratica n. 4471',
+            'Date: Fri, 18 Dec 2026 10:12:40 +0100',
+            'MIME-Version: 1.0',
+            'Content-Type: multipart/mixed; boundary="b1"',
+            '',
+            '--b1',
+            'Content-Type: text/html; charset=utf-8',
+            'Content-Transfer-Encoding: 8bit',
+            '',
+            '<p>Gentile Wei Li,</p><p>la pratica n. 4471 è stata <b>accolta</b>. In allegato trova il provvedimento firmato.</p><p>Cordiali saluti,<br>Ufficio Protocollo</p>',
+            '--b1',
+            'Content-Type: application/pdf; name="Provvedimento_4471.pdf"',
+            'Content-Disposition: attachment; filename="Provvedimento_4471.pdf"',
+            'Content-Transfer-Encoding: base64',
+            '',
+            pdf(['Comune di Esempio - Ufficio Protocollo', 'Provvedimento pratica n. 4471', 'Esito: accolta', 'Data: 18/12/2026'])
+              .toString('base64')
+              .replace(/.{76}/g, '$&\r\n'),
+            '--b1--',
+            '',
+          ].join('\r\n'),
+        ),
+      },
+      { filename: 'daticert.xml', contentType: 'application/xml', content: Buffer.from('<?xml version="1.0"?><postacert tipo="posta-certificata" errore="nessuno"><intestazione><mittente>protocollo@pec.comune-example.it</mittente></intestazione></postacert>') },
+    ],
   },
   {
     from: { name: 'Posta Certificata Legalmail', address: 'posta-certificata@legalmail.it' },
