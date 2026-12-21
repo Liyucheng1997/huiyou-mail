@@ -41,6 +41,7 @@ async function build() {
           date,
           messageId, inReplyTo: m.inReplyTo, references: m.references,
           attachments: m.attachments || [],
+          headers: m.headers || {},
         })
           .compile()
           .build();

@@ -114,6 +114,7 @@ const inbox2 = [
   {
     from: { name: 'Per conto di: protocollo@pec.comune-example.it', address: 'posta-certificata@pec.aruba.it' },
     subject: 'POSTA CERTIFICATA: Comunicazione esito pratica n. 4471',
+    headers: { 'X-Trasporto': 'posta-certificata' },
     text: 'Messaggio di posta certificata\n\nIl giorno 18/12/2026 alle ore 10:12:40 (+0100) il messaggio "Comunicazione esito pratica n. 4471" e\' stato inviato da "protocollo@pec.comune-example.it" indirizzato a: wei.li@uni-example.it\nIl messaggio originale e\' incluso in allegato.',
     hours: 1,
     seen: false,
@@ -156,6 +157,39 @@ const inbox2 = [
   {
     from: { name: 'Posta Certificata Legalmail', address: 'posta-certificata@legalmail.it' },
     subject: 'CONSEGNA: Richiesta documenti pratica n. 4471',
+    headers: { 'X-Ricevuta': 'avvenuta-consegna' },
+    // 送达回执带着自己发出那封信的副本
+    attachments: [
+      {
+        filename: 'postacert.eml',
+        contentType: 'message/rfc822',
+        contentDisposition: 'attachment',
+        content: Buffer.from(
+          [
+            'From: Wei Li <wei.li@uni-example.it>',
+            'To: protocollo@pec.comune-example.it',
+            'Subject: Richiesta documenti pratica n. 4471',
+            'Date: Fri, 18 Dec 2026 09:30:00 +0100',
+            'MIME-Version: 1.0',
+            'Content-Type: multipart/mixed; boundary="b2"',
+            '',
+            '--b2',
+            'Content-Type: text/plain; charset=utf-8',
+            '',
+            'Buongiorno, in allegato i documenti richiesti per la pratica n. 4471. Cordiali saluti, Wei Li',
+            '--b2',
+            'Content-Type: application/pdf; name="Documenti_4471.pdf"',
+            'Content-Disposition: attachment; filename="Documenti_4471.pdf"',
+            'Content-Transfer-Encoding: base64',
+            '',
+            pdf(['Documenti pratica n. 4471', 'Richiedente: Wei Li']).toString('base64').replace(/.{76}/g, '$&\r\n'),
+            '--b2--',
+            '',
+          ].join('\r\n'),
+        ),
+      },
+      { filename: 'daticert.xml', contentType: 'application/xml', content: Buffer.from('<?xml version="1.0"?><postacert tipo="avvenuta-consegna" errore="nessuno"/>') },
+    ],
     text: 'Ricevuta di avvenuta consegna\n\nIl giorno 18/12/2026 alle ore 09:30:07 (+0100) il messaggio "Richiesta documenti pratica n. 4471" proveniente da "wei.li@uni-example.it" ed indirizzato a "protocollo@pec.comune-example.it" e\' stato consegnato nella casella di destinazione.',
     hours: 4,
     seen: true,
@@ -163,6 +197,7 @@ const inbox2 = [
   {
     from: { name: 'posta-certificata', address: 'posta-certificata@pec.aruba.it' },
     subject: 'ACCETTAZIONE: Richiesta documenti pratica n. 4471',
+    headers: { 'X-Ricevuta': 'accettazione' },
     text: '-- Ricevuta di accettazione --\n\nIl giorno 18/12/2026 alle ore 09:30:05 (+0100) il messaggio "Richiesta documenti pratica n. 4471" proveniente da "wei.li@uni-example.it" ed indirizzato a: protocollo@pec.comune-example.it e\' stato accettato dal sistema ed inoltrato.',
     hours: 4.01,
     seen: true,

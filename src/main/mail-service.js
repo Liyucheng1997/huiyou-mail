@@ -986,11 +986,20 @@ async function readMessage(accountId, p, uid, priority = 0) {
   if (uris.size) html = html.replace(CID_RE, (m, cid) => uris.get(cid) || m);
   // PEC 认证邮件：把 postacert.eml 里的原信当正文和附件（翻译、AI、回复引用都用它），
   // 外层说明和认证文件收进 pec，阅读区折叠显示。解不开就照旧显示外层。
+  // 只有别人发来的认证邮件（X-Trasporto: posta-certificata）才把原信当正文。
+  // 受理 / 送达等回执（带 X-Ricevuta）里的 postacert.eml 是自己发出那封信的副本，回执本身才要紧：
+  // 正文照旧是回执，副本放进 pecCopy，阅读区折叠显示。
   let pec = null;
+  let pecCopy = null;
   if (attachments.some((a) => /^postacert\.eml$/i.test(a.filename))) {
     try {
       const inner = await pecOriginal(accountId, p, uid, list, priority);
-      if (inner) pec = pecView(inner);
+      if (inner) {
+        const transport = String(mail.headers.get('x-trasporto') || '').trim().toLowerCase();
+        const certified = !mail.headers.has('x-ricevuta') && (transport === 'posta-certificata' || /^POSTA CERTIFICATA: /.test(mail.subject || ''));
+        if (certified) pec = pecView(inner);
+        else pecCopy = pecView(inner);
+      }
     } catch {}
   }
   const shown = pec ? pec.attachments : attachments;
@@ -1038,6 +1047,7 @@ async function readMessage(accountId, p, uid, priority = 0) {
       envelopePlain: !mail.html,
       files: attachments, // postacert.eml、daticert.xml、smime.p7s
     },
+    pecCopy,
     listUnsubscribe: (mail.headers.get('list-unsubscribe') && JSON.stringify(mail.headers.get('list-unsubscribe'))) || '',
   };
 }

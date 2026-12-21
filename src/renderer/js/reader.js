@@ -85,7 +85,8 @@ async function render() {
   body.querySelector('.reader-head').replaceWith(headerEl(summary, msg));
   const files = h('<div class="reader-files"></div>');
   (body.querySelector('.pec-bar') || body.querySelector('.reader-head')).after(files);
-  if (msg.attachments.length) files.appendChild(attachmentsEl(msg));
+  // PEC 回执的附件只是认证文件和自己原信的副本，收到正文下面，不占在回执前面
+  if (msg.attachments.length && !msg.pecCopy) files.appendChild(attachmentsEl(msg));
   // 正文放在一个固定的容器里：“显示图片”会替换里面的元素，翻译栏切换原文 / 译文时只管这个容器
   const original = h('<div class="original"></div>');
   original.appendChild(contentEl(msg));
@@ -98,6 +99,7 @@ async function render() {
     if (tip) tip.textContent = 'PEC 认证邮件：下面就是对方发来的原信，已从附件 postacert.eml 里取出，发件人和内容都经过 PEC 服务商认证。服务商的说明和认证文件在最下面。';
     body.appendChild(pecEnvelopeEl(msg));
   }
+  if (msg.pecCopy) pecReceiptEls(msg).forEach((el) => body.appendChild(el));
   opened.thread = conversation(msg);
   loadThread(opened.thread, body, seq);
 }
@@ -365,17 +367,36 @@ function headerEl(summary, msg) {
   return el;
 }
 
-// PEC 外层：服务商写的说明和认证文件（postacert.eml、daticert.xml、smime.p7s），默认收起，点开才画
-function pecEnvelopeEl(msg) {
-  const { files, envelopeHtml, envelopePlain } = msg.pec;
-  const el = h(`<details class="pec-envelope"><summary>${icon('chevronDown', 14)}<span>PEC 认证信封：服务商的说明${files.length ? `和 ${files.length} 个认证文件` : ''}</span></summary><div class="pec-envelope-body"></div></details>`);
+// 默认收起的一块，第一次点开才画里面的内容
+function foldEl(title, fill) {
+  const el = h(`<details class="pec-envelope"><summary>${icon('chevronDown', 14)}<span>${escapeHtml(title)}</span></summary><div class="pec-envelope-body"></div></details>`);
   el.addEventListener('toggle', () => {
     const slot = el.querySelector('.pec-envelope-body');
-    if (!el.open || slot.childElementCount) return;
+    if (el.open && !slot.childElementCount) fill(slot);
+  });
+  return el;
+}
+
+// PEC 外层：服务商写的说明和认证文件（postacert.eml、daticert.xml、smime.p7s）
+function pecEnvelopeEl(msg) {
+  const { files, envelopeHtml, envelopePlain } = msg.pec;
+  return foldEl(`PEC 认证信封：服务商的说明${files.length ? `和 ${files.length} 个认证文件` : ''}`, (slot) => {
     if (files.length) slot.appendChild(attachmentsEl({ ...msg, attachments: files }, '认证文件'));
     slot.appendChild(contentEl({ ...msg, html: envelopeHtml, plainText: envelopePlain, text: '' }));
   });
-  return el;
+}
+
+// PEC 回执：正文就是回执。附带的自己那封原信副本、认证文件各收成一块
+function pecReceiptEls(msg) {
+  const copy = msg.pecCopy;
+  const out = [
+    foldEl(`回执附带的原信副本：${copy.subject || '(无主题)'}${copy.attachments.length ? ` · ${copy.attachments.length} 个附件` : ''}`, (slot) => {
+      if (copy.attachments.length) slot.appendChild(attachmentsEl({ ...msg, attachments: copy.attachments }, '原信附件'));
+      slot.appendChild(contentEl({ ...msg, html: copy.html, plainText: copy.plainText, text: copy.text }));
+    }),
+  ];
+  if (msg.attachments.length) out.push(foldEl(`PEC 认证文件 · ${msg.attachments.length} 个`, (slot) => slot.appendChild(attachmentsEl(msg, '认证文件'))));
+  return out;
 }
 
 const REMOTE_RE = /(<img[^>]+src\s*=\s*["']?\s*https?:|url\(\s*["']?\s*https?:|<link[^>]+href\s*=\s*["']?\s*https?:|background\s*=\s*["']?\s*https?:)/i;
