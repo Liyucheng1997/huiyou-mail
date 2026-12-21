@@ -18,11 +18,17 @@
 .mini-spin.light { border-color: rgba(255, 255, 255, 0.35); border-top-color: #fff; }
 .spinning .ico { animation: spin 0.9s linear infinite; }
 
-/* 账户颜色：只在小方块上用沉稳纯色 */
+/* 账户颜色：只在小方块上用沉稳纯色。上面写白字，所以用固定色值，不随深色模式变亮
+   （以前 c1–c3 跟着 --success 等变量走，深色模式下灰色变成浅灰，白字看不见） */
 .acc-c0 { background: #08796c; }
-.acc-c1 { background: var(--success); }
-.acc-c2 { background: var(--warning); }
-.acc-c3 { background: var(--text-2); }
+.acc-c1 { background: #248a3d; }
+.acc-c2 { background: #c93400; }
+.acc-c3 { background: #506965; }
+/* 以下只在自己选颜色时用到 */
+.acc-c4 { background: #2f6fd6; }
+.acc-c5 { background: #7a4fc4; }
+.acc-c6 { background: #c8336b; }
+.acc-c7 { background: #8d5a2b; }
 
 /* ---------- 顶栏 ---------- */
 .titlebar { height: 54px; flex: none; display: flex; align-items: center; gap: 16px; padding: 0 150px 0 16px; background: var(--bg); -webkit-app-region: drag; user-select: none; }
@@ -320,6 +326,12 @@
 /* ---------- 添加账户 ---------- */
 .acc-dialog .form { gap: 12px; }
 .acc-dialog .form-row .form-label { width: 96px; }
+.color-picker { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.color-swatch { width: 26px; height: 26px; border-radius: 8px; border: 0; padding: 0; color: #fff; display: inline-flex; align-items: center; justify-content: center; cursor: pointer; transition: transform 0.12s; }
+.color-swatch:hover { transform: scale(1.1); }
+.color-swatch.on { box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--text-2); }
+.color-auto { height: 26px; padding: 0 10px; border-radius: 99px; border: 1px solid var(--border); background: transparent; color: var(--text-2); font-size: 12px; cursor: pointer; }
+.color-auto.on { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
 .prov-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 18px; }
 .prov { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 4px 10px; border: 0; border-radius: 14px; background: var(--panel-2); font-size: 12px; color: var(--text-2); transition: background 0.12s, transform 0.2s var(--spring); }
 .prov:hover { background: var(--fill); transform: translateY(-1px); }

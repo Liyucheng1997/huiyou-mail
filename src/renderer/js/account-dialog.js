@@ -2,7 +2,7 @@
 // Gmail / Outlook 默认用浏览器登录（OAuth），也可以改用应用专用密码。
 import { h, escapeHtml } from './util.js';
 import { icon } from './icons.js';
-import { api, state, loadAccounts, refreshUnread } from './state.js';
+import { api, state, loadAccounts, refreshUnread, PALETTE_SIZE } from './state.js';
 import { openModal, toast } from './ui.js';
 
 let providers = null;
@@ -41,6 +41,10 @@ export async function openAccountDialog(existing = null) {
       <div class="form-row"><span class="form-label">发件人名称</span><input class="input" data-f="name" placeholder="收件人看到的名字，可留空"></div>
       <div class="form-row"><span class="form-label">别名</span><input class="input" data-f="aliases" placeholder="可用来发信的其他地址，多个用逗号隔开" spellcheck="false"></div>
       <div class="form-row"><span class="form-label">在侧栏显示为</span><input class="input" data-f="label" placeholder="默认显示邮箱地址，例如“工作”"></div>
+      <div class="form-row"><span class="form-label">颜色</span><div class="color-picker" role="radiogroup" aria-label="邮箱颜色">
+        <button type="button" class="color-auto" data-c="" role="radio">自动</button>
+        ${Array.from({ length: PALETTE_SIZE }, (_, i) => `<button type="button" class="color-swatch acc-c${i}" data-c="${i}" role="radio" aria-label="颜色 ${i + 1}"></button>`).join('')}
+      </div></div>
       <details class="adv">
         <summary>${icon('chevron', 14)}服务器设置</summary>
         <div class="form adv-body">
@@ -95,6 +99,24 @@ export async function openAccountDialog(existing = null) {
     }
     acc.aliases = parseAliases().filter((a) => a !== acc.email.toLowerCase());
   };
+
+  // 颜色：null 表示“自动”（按排列顺序），存成 null 而不是删掉，保存时才能盖掉以前选的
+  const picker = content.querySelector('.color-picker');
+  const showColor = () => {
+    picker.querySelectorAll('button').forEach((b) => {
+      const on = b.dataset.c === (Number.isInteger(acc.color) ? String(acc.color) : '');
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-checked', on);
+      b.innerHTML = b.classList.contains('color-swatch') && on ? icon('check', 13) : b.classList.contains('color-auto') ? '自动' : '';
+    });
+  };
+  picker.onclick = (e) => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    acc.color = b.dataset.c === '' ? null : Number(b.dataset.c);
+    showColor();
+  };
+  showColor();
 
   const errBox = footer.querySelector('.form-error');
   const showError = (msg) => {
@@ -268,7 +290,9 @@ export async function openAccountDialog(existing = null) {
     showError('');
     ok.disabled = true;
     ok.innerHTML = `${SPIN}正在连接…`;
-    const serverChanged = !isEdit || password || ['imap', 'smtp', 'username', 'allowInsecure'].some((k) => JSON.stringify(acc[k]) !== JSON.stringify(existing[k]));
+    // 没填过的用户名（undefined）和读回来的空字符串、没勾过的 false 算同一个值，只改颜色、名称时不用重新测连接
+    const same = (a, b) => JSON.stringify(a || '') === JSON.stringify(b || '');
+    const serverChanged = !isEdit || password || ['imap', 'smtp', 'username', 'allowInsecure'].some((k) => !same(acc[k], existing[k]));
     try {
       if (serverChanged) await api.accounts.test({ account: acc, password });
       const { hasPassword, hasToken, ...clean } = acc;

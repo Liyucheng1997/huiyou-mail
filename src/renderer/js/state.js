@@ -26,10 +26,15 @@ export const state = {
 
 export const api = window.api;
 
+// 账户颜色：可选的一共 PALETTE_SIZE 种（app.css 的 .acc-c0 … .acc-c7）。
+// 没自己选过的，按排列顺序轮流用前 ACCOUNT_COLORS 种，和以前一样。
 export const ACCOUNT_COLORS = 4;
+export const PALETTE_SIZE = 8;
 export function accountColorIndex(accountId) {
   const i = state.accounts.findIndex((a) => a.id === accountId);
-  return i < 0 ? 0 : i % ACCOUNT_COLORS;
+  if (i < 0) return 0;
+  const chosen = state.accounts[i].color;
+  return Number.isInteger(chosen) && chosen >= 0 && chosen < PALETTE_SIZE ? chosen : i % ACCOUNT_COLORS;
 }
 export function accountById(id) {
   return state.accounts.find((a) => a.id === id) || null;
