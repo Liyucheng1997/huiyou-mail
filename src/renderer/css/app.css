@@ -584,7 +584,17 @@
 .btn-soft:hover { background: var(--primary-soft); filter: brightness(0.97); }
 .btn-quiet { background: transparent; color: var(--text-2); }
 .btn-quiet:hover { background: var(--fill); color: var(--text); }
-mark { background: var(--warning-bg); color: var(--warning); border-radius: 4px; padding: 0 1px; }
+/* 建议回复里要用户定的地方：点开能选 */
+.blank { display: inline; max-width: 100%; margin: 0 1px; padding: 1px 5px 1px 7px; border: 0; border-radius: 6px; background: var(--warning-bg); color: var(--warning); font: inherit; text-align: left; white-space: normal; -webkit-box-decoration-break: clone; box-decoration-break: clone; transition: box-shadow 0.12s; }
+.blank .ico { display: inline-block; vertical-align: -1px; margin-left: 3px; opacity: 0.7; }
+.blank:hover, .blank:focus-visible { box-shadow: inset 0 0 0 1px var(--warning); }
+.blank.filled { background: var(--primary-soft); color: var(--primary); }
+.blank.filled:hover, .blank.filled:focus-visible { box-shadow: inset 0 0 0 1px var(--primary); }
+/* 离截止还有多久 */
+.due-chip { display: inline-block; flex: none; margin-left: 8px; padding: 0 7px; border-radius: 6px; font-size: 11.5px; font-weight: 500; line-height: 19px; white-space: nowrap; background: var(--fill); color: var(--text-2); }
+.due-chip.soon { background: var(--warning-bg); color: var(--warning); }
+.due-chip.late { background: var(--danger-bg); color: var(--danger); }
+.bcard-name .due-chip, .brow-meta .due-chip, .airow-meta .due-chip { margin-left: 0; }
 .sep { margin: 0 6px; color: var(--text-4); }
 .set-section-title.first { margin-top: 0; }
 
@@ -660,7 +670,7 @@ mark { background: var(--warning-bg); color: var(--warning); border-radius: 4px;
 .bcard-reply { margin-top: 15px; padding: 12px 15px; border-radius: 10px; background: color-mix(in srgb, var(--primary) 7%, var(--panel)); }
 .bcard-reply-label, .ai-reply-head { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 500; color: var(--text-3); }
 .bcard-reply-label .ico, .ai-reply-head .ico { color: var(--primary); }
-.bcard-reply-text { margin-top: 6px; font-size: 13.5px; line-height: 1.65; color: var(--text); white-space: pre-wrap; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; }
+.bcard-reply-text { margin-top: 6px; font-size: 13.5px; line-height: 1.65; color: var(--text); white-space: pre-wrap; word-break: break-word; user-select: text; }
 .bcard-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
 .brows { padding: 4px 6px; }
 .brow { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 11px 12px; border-radius: 12px; cursor: default; transition: background 0.12s; }
@@ -674,16 +684,51 @@ mark { background: var(--warning-bg); color: var(--warning); border-radius: 4px;
 .brow-main { flex: 1; min-width: 0; }
 .brow-sum { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; font-size: 14px; line-height: 1.55; color: var(--text); }
 .brow-meta { margin-top: 2px; font-size: 12px; color: var(--text-3); }
+.brow-meta .due-chip { vertical-align: 1px; line-height: 17px; }
 .brow-due { display: inline-flex; align-items: center; gap: 4px; color: var(--text-2); vertical-align: bottom; }
 /* 灰底卡片上的次要按钮用白底，不然深色模式下和卡片一个颜色 */
-.bcard .btn:not(.btn-soft):not(.btn-quiet), .brief-banner .btn:not(.btn-soft), .brief-promo .btn, .ai-strip .btn { background: var(--panel); }
-.bcard .btn:not(.btn-soft):not(.btn-quiet):hover, .brief-banner .btn:not(.btn-soft):hover, .brief-promo .btn:hover, .ai-strip .btn:hover { background: var(--fill-hover); }
+.bcard .btn:not(.btn-soft):not(.btn-quiet):not(.btn-primary), .brief-banner .btn:not(.btn-soft), .brief-promo .btn, .ai-strip .btn { background: var(--panel); }
+.bcard .btn:not(.btn-soft):not(.btn-quiet):not(.btn-primary):hover, .brief-banner .btn:not(.btn-soft):hover, .brief-promo .btn:hover, .ai-strip .btn:hover { background: var(--fill-hover); }
 .brief-more { margin-top: 8px; padding-left: 4px; font-size: 12.5px; }
 .brief-promo { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 12px 12px 16px; font-size: 13.5px; }
 .brief-promo-ico { width: 32px; height: 32px; border-radius: 10px; background: var(--cat-bg, var(--panel)); color: var(--cat, var(--text-2)); display: flex; align-items: center; justify-content: center; flex: none; }
 .brief-promo-text { flex: 1; min-width: 0; line-height: 1.5; }
 .brief-promo-text .muted { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .brief-done { display: flex; align-items: center; gap: 6px; margin-top: 20px; padding-left: 4px; font-size: 12.5px; }
+
+/* ---------- 接下来（日程条）和在等对方 ---------- */
+.agenda .brief-sec-title > .ico { color: var(--primary); }
+.agenda-card { padding: 8px; background: var(--panel); border: 1px solid var(--border); border-radius: 14px; box-shadow: 0 2px 6px #163c350b; }
+.agenda-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.aday { min-width: 0; min-height: 92px; padding: 8px 6px; border-radius: 10px; display: flex; flex-direction: column; gap: 5px; }
+.aday.today { background: var(--panel-2); }
+.aday-h { display: flex; align-items: baseline; gap: 6px; padding: 0 4px 2px; font-size: 12px; color: var(--text-3); }
+.aday-h b { font-size: 17px; font-weight: 600; color: var(--text); }
+.aday.none:not(.today) .aday-h b { color: var(--text-4); font-weight: 500; }
+.aday.today .aday-h, .aday.today .aday-h b { color: var(--primary); }
+.apill { width: 100%; padding: 5px 7px; border: 0; border-radius: 7px; background: var(--cat-bg); color: var(--text); font-size: 12px; line-height: 1.45; text-align: left; }
+.apill span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.apill b { margin-right: 5px; font-weight: 600; color: var(--cat); }
+.apill:hover, .apill:focus-visible { box-shadow: inset 0 0 0 1px var(--cat); }
+.aday-more { padding: 0 6px; font-size: 11.5px; color: var(--text-3); }
+.agenda-line { display: flex; gap: 12px; padding: 7px 10px; font-size: 13px; }
+.agenda-line > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.agenda-label { flex: none; padding-top: 3px; font-size: 12px; font-weight: 500; color: var(--text-3); }
+.agenda-line.late .agenda-label, .agenda-line.late .aline b { color: var(--danger); }
+.agenda-days + .agenda-line { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 9px; }
+.aline { padding: 2px 6px; margin-left: -6px; border: 0; border-radius: 6px; background: transparent; color: var(--text); font-size: 13px; line-height: 1.5; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.aline b { margin-right: 8px; font-weight: 500; color: var(--text-2); }
+.aline:hover { background: var(--fill); }
+.cat-wait { --cat: var(--text-2); --cat-bg: var(--fill); }
+.wait-row { align-items: center; flex-wrap: wrap; }
+.wait-row .brow-check { align-self: flex-start; }
+.wait-row .brow-main { min-width: min(180px, 100%); }
+.wait-row .btn-quiet { margin-right: -6px; }
+@container overview (max-width: 720px) {
+  .agenda-days { grid-template-columns: 1fr; }
+  .aday { min-height: 0; }
+  .aday.none { display: none; }
+}
 
 /* ---------- 阅读区的 AI 摘要卡片 ---------- */
 .tb-ai { margin-right: 4px; background: var(--primary-soft); color: var(--primary); }
@@ -747,7 +792,7 @@ mark { background: var(--warning-bg); color: var(--warning); border-radius: 4px;
 .bcard-date { max-width: 44%; }
 .bcard-actions .btn-soft { background: var(--primary); color: var(--on-primary); }
 .bcard-actions .btn { min-height: 33px; font-size: 13px; }
-.bcard-actions [data-a="open"] { border: 1px solid var(--border); }
+.bcard-actions [data-a="open"], .bcard-actions [data-a="edit-reply"] { border: 1px solid var(--border); }
 .brief-promo-text { min-width: min(145px, 100%); }
 .brief-promo .btn { background: var(--fill); }
 .brow-check:hover { color: var(--on-primary); }

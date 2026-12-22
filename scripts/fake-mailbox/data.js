@@ -28,6 +28,15 @@ const A1 = { id: 'acc-personal', email: 'liwei@example.com', name: 'Li Wei', lab
 const A2 = { id: 'acc-school', email: 'wei.li@uni-example.it', name: 'Wei Li', label: '学校' };
 
 const inbox1 = [
+  // 已经过了“最近 3 天”、但截止日还没到的：办完之前都该留在总览里
+  // （第一次运行时它在整理范围外：先在设置里把整理范围调到 7 天，整理完再调回 3 天）
+  {
+    from: { name: '出入境服务', address: 'service@visa-example.cn' },
+    subject: '护照换发预约成功',
+    text: '您已成功预约护照换发，请于 2026年12月26日 10:30 携带身份证和两寸照片到浦东分中心 3 号窗口办理，迟到 15 分钟视为放弃。',
+    hours: 120,
+    seen: true,
+  },
   {
     from: { name: '陈思雨', address: 'siyu.chen@partner-example.cn' },
     subject: '下周三的方案评审，时间方便吗？',
@@ -97,6 +106,8 @@ const inbox1 = [
     from: { name: '少数派', address: 'newsletter@sspai-example.com' },
     subject: '本周派评：年度应用盘点',
     text: '本周看什么：1. 2026 年度最值得用的 20 个应用；2. 用本地模型整理邮箱是什么体验；3. Windows 上的效率工具更新汇总。阅读全文 >> 如不想再收到此类邮件，请退订。',
+    // 带追踪图片的 HTML：读信和回复时都不该去加载它
+    html: '<p>本周看什么：2026 年度最值得用的 20 个应用。</p><img src="https://track.invalid/open.gif" width="1" height="1"><div style="background:url(https://track.invalid/bg.png)">阅读全文</div>',
     hours: 44,
     seen: false,
   },
@@ -242,6 +253,23 @@ const sent1 = [
     attachments: [{ filename: '都灵元旦三日行程安排与博物馆预约时间表（修订版）.pdf', content: pdf(['Torino - 3 days']), contentType: 'application/pdf' }],
     text: '元旦三天假，要不要去都灵？',
     hours: 40,
+    seen: true,
+  },
+  // 没有回音的两封：一封在等答复，一封只是道谢
+  {
+    from: { name: A1.name, address: A1.email },
+    to: [{ name: '周雨桐', address: 'yutong.zhou@design-example.cn' }],
+    subject: '展台设计稿的尺寸确认',
+    text: '雨桐你好，\n\n展台背板最终是 3m × 2.4m 还是 3m × 2.5m？印刷厂等我们定尺寸才能排期，麻烦你确认一下，顺便把源文件发我。\n\n谢谢！\n李伟',
+    hours: 5 * 24,
+    seen: true,
+  },
+  {
+    from: { name: A1.name, address: A1.email },
+    to: [{ name: '刘老师', address: 'liu@school-example.cn' }],
+    subject: 'Re: 推荐信',
+    text: '刘老师，推荐信收到了，非常感谢！祝您新年快乐。\n\n李伟',
+    hours: 6 * 24,
     seen: true,
   },
 ];

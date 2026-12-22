@@ -39,6 +39,10 @@ const DEFAULT_SETTINGS = {
   aiAuto: true, // 有新邮件时自动让 AI 读一遍、分类、写摘要
   aiDays: 3, // “邮件总览”里整理最近几天的邮件
   aiAttachments: true, // 整理时把附件内容也读了
+  aiFollowUp: true, // 盯着自己发出去、一直没有回音的信
+  aiFollowDays: 3, // 发出几天没回音算“在等对方”
+  dueReminders: true, // 截止日前一天提醒
+  sendDelay: 8, // 点发送后等几秒再真的发，期间可以撤回；0 = 立即发
   claudePath: '', // 留空自动检测 // { google: { clientId, clientSecret }, microsoft: { clientId } }
 };
 

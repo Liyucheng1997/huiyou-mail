@@ -1,8 +1,8 @@
 // 写信：新邮件 / 回复 / 全部回复 / 转发 / 编辑草稿。收件人输入带联系人补全，正文是简易富文本。
-import { h, escapeHtml, displayName, fmtSize, longDate } from './util.js';
+import { h, escapeHtml, displayName, fmtSize, bus, msgKey } from './util.js';
 import { icon } from './icons.js';
-import { state, api, accountById, inboxOf, findMessage } from './state.js';
-import { openModal, toast, choiceDialog, promptDialog, topOverlay } from './ui.js';
+import { state, api, accountById, inboxOf, findMessage, refreshTriage, loadMessages } from './state.js';
+import { openModal, toast, actionToast, choiceDialog, promptDialog, topOverlay } from './ui.js';
 import { historyFiles, conversation, mailRef } from './attachments.js';
 import { opened } from './reader.js';
 
@@ -144,14 +144,48 @@ function recipientField(initial = []) {
   };
 }
 
-function quoteHeader(msg) {
-  return `在 ${longDate(msg.date)}，${escapeHtml(displayName(msg.from))} &lt;${escapeHtml(msg.from.address)}&gt; 写道：`;
+// 引文开头那行是给对方看的：日期写全（“昨天”隔天就不对了），原信不是中文就用英文写
+const stamp = (ts) => {
+  const d = new Date(ts);
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+function quoteLine(msg) {
+  const who = `${displayName(msg.from)} <${msg.from.address}>`;
+  return /[一-鿿]/.test(`${msg.subject || ''}${msg.text || ''}`) ? `在 ${stamp(msg.date)}，${who} 写道：` : `On ${stamp(msg.date)}, ${who} wrote:`;
+}
+const quoteHeader = (msg) => escapeHtml(quoteLine(msg));
+
+// 引用的原文里有远程图片时，编辑窗口里也不能加载，不然一点“回复”就告诉了对方你读过信。
+// 先把地址挪到 data-yz-* 上，发送时再放回去，对方看到的引文不变
+const REMOTE_ATTRS = ['src', 'srcset', 'background', 'poster', 'style'];
+function holdRemote(doc) {
+  for (const el of doc.querySelectorAll(REMOTE_ATTRS.map((a) => `[${a}]`).join())) {
+    for (const a of REMOTE_ATTRS) {
+      const v = el.getAttribute(a);
+      if (!v || !(a === 'style' ? /url\(\s*["']?\s*(https?:)?\/\//i : /(^|[\s,])(https?:)?\/\//i).test(v)) continue;
+      el.setAttribute('data-yz-' + a, v);
+      el.removeAttribute(a);
+    }
+  }
+}
+function releaseRemote(html) {
+  if (!html.includes('data-yz-')) return html;
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  for (const a of REMOTE_ATTRS) {
+    doc.querySelectorAll(`[data-yz-${a}]`).forEach((el) => {
+      el.setAttribute(a, el.getAttribute('data-yz-' + a));
+      el.removeAttribute('data-yz-' + a);
+    });
+  }
+  return doc.body.innerHTML;
 }
 
 function originalHtml(msg) {
   if (msg.html) {
     const doc = new DOMParser().parseFromString(msg.html, 'text/html');
     doc.querySelectorAll('script,style,meta,link,title').forEach((x) => x.remove());
+    if (!state.settings.loadRemoteImages) holdRemote(doc);
     return doc.body ? doc.body.innerHTML : '';
   }
   return `<div style="white-space:pre-wrap">${escapeHtml(msg.text || '')}</div>`;
@@ -186,6 +220,15 @@ function applyPrefill(init, pf) {
       .join('');
     init.body = html + init.body;
   }
+}
+
+// 撤回的信：内容原样放回写信窗口
+function restoreInit(d) {
+  const init = { accountId: d.accountId, from: d.from || '', to: d.to || [], cc: d.cc || [], bcc: d.bcc || [], subject: d.subject || '', carry: null, inReplyTo: d.inReplyTo || '', references: d.references || [], replyTo: d.replyTo || null, draftOf: d.draftOf || null };
+  if (d.editorHtml != null) return { ...init, body: d.editorHtml };
+  const doc = new DOMParser().parseFromString(d.html || '', 'text/html');
+  if (!state.settings.loadRemoteImages) holdRemote(doc);
+  return { ...init, body: doc.body.innerHTML };
 }
 
 async function prepare(opts) {
@@ -246,7 +289,7 @@ async function prepare(opts) {
     init.subject = prefix('Fwd', msg.subject);
     const meta = [
       `发件人：${escapeHtml(fmtAddr(msg.from))}`,
-      `时间：${escapeHtml(longDate(msg.date))}`,
+      `时间：${stamp(msg.date)}`,
       `收件人：${escapeHtml(msg.to.map(fmtAddr).join('、'))}`,
       msg.cc.length ? `抄送：${escapeHtml(msg.cc.map(fmtAddr).join('、'))}` : '',
       `主题：${escapeHtml(msg.subject)}`,
@@ -257,6 +300,141 @@ async function prepare(opts) {
   return init;
 }
 
+const wrapHtml = (html) => `<div style="font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;font-size:14px;line-height:1.6">${releaseRemote(html)}</div>`;
+
+// ---------- 发送：先排队几秒，可以撤回 ----------
+const queued = new Map(); // 排队 id -> { source, reopen }
+const hasBlank = (s) => /【[^】]*】/.test(s);
+const mentionsFile = (d) => /附件|附上|附在|随信附|attach|allegat/i.test(ownText(d) + d.subject) && !d.attachments.length && !d.carry.length;
+// 只看自己写的，不看下面引用的原文
+const ownText = (d) => (d.own == null ? d.text : d.own);
+
+async function reopenDraft(d) {
+  if (!current) return openCompose({ mode: 'restore', draft: d });
+  // 已经在写另一封了：撤回的这封放进草稿箱，不能丢
+  try {
+    await api.mail.saveDraft(d);
+    toast('已撤回，存进草稿箱了', 'success', 3500);
+  } catch (err) {
+    actionToast({ text: '已撤回，但没能存进草稿箱', action: '重新编辑', type: 'error', ms: 0, onAction: () => reopenDraft(d) });
+  }
+}
+
+// draft：发给主进程的内容；reopen：撤回时怎么把内容还给用户；source：回复的是哪封
+async function queueSend(draft, { reopen, source = null }) {
+  const delay = Math.max(0, Number(state.settings.sendDelay ?? 8));
+  const id = await api.outbox.queue({ draft, delay: delay * 1000 });
+  contactsCache = null;
+  const key = source && msgKey(source);
+  if (key) {
+    state.sending.add(key);
+    bus.emit('messages');
+    bus.emit('triage');
+  }
+  const entry = { key, reopen, toast: null };
+  queued.set(id, entry);
+  if (!delay) return;
+  const to = draft.to.map((a) => a.name || a.address).join('、');
+  actionToast({
+    text: `即将发给 ${to.length > 24 ? to.slice(0, 24) + '…' : to || '密送收件人'}`,
+    action: '撤回',
+    ms: delay * 1000,
+    undo: true,
+    onAction: async () => {
+      if (!(await api.outbox.cancel(id))) return toast('已经发出去了，来不及撤回', 'error', 3500);
+      settle(id);
+      reopen();
+    },
+  });
+}
+function settle(id) {
+  const e = queued.get(id);
+  queued.delete(id);
+  if (!e || !e.key) return;
+  state.sending.delete(e.key);
+  bus.emit('messages');
+  bus.emit('triage');
+}
+
+export function initOutbox() {
+  api.outbox.onStatus(async ({ id, state: s, error, subject }) => {
+    const e = queued.get(id);
+    if (s === 'sent') {
+      toast('已发送', 'success');
+      // “已回复”标记随后就到，等它到了再撤掉临时状态，免得卡片闪回来
+      setTimeout(async () => {
+        await loadMessages();
+        await refreshTriage();
+        settle(id);
+      }, 600);
+      return;
+    }
+    if (s !== 'failed') return;
+    if (e) settle(id);
+    showFailed(id, error, subject);
+  });
+  api.outbox.onRescued(({ count }) => toast(`上次退出时有 ${count} 封信没发完，已存进草稿箱。重发前先看看“已发送”里有没有`, 'info', 9000));
+}
+
+// 没发出去：提示一直留着，点“重新编辑”把内容拿回来
+function showFailed(id, error, subject) {
+    actionToast({
+      text: `${subject ? `“${subject.slice(0, 20)}”` : '邮件'}没有发出去：${error || ''}`,
+      action: '重新编辑',
+      type: 'error',
+      ms: 0,
+      onAction: async () => {
+        if (current) {
+          toast('先处理完正在编辑的这封', 'error');
+          return showFailed(id, error, subject);
+        }
+        const draft = await api.outbox.take(id);
+        if (draft) openCompose({ mode: 'restore', draft });
+      },
+    });
+}
+
+// 不打开写信窗口，直接用一段正文回复（总览卡片、摘要卡片上的“发送”）。撤回后卡片自己会回来
+export async function quickReply(source, bodyText) {
+  const init = await prepare({ mode: 'reply', source });
+  applyPrefill(init, { body: bodyText });
+  const msg = init.replySource;
+  const acc = accountById(init.accountId);
+  const draft = {
+    accountId: init.accountId,
+    from: init.from || acc.email,
+    to: init.to,
+    cc: [],
+    bcc: [],
+    subject: init.subject,
+    html: wrapHtml(init.body),
+    own: bodyText,
+    text: [bodyText, acc.signature ? `-- \n${acc.signature}` : '', `${quoteLine(msg)}\n${(msg.text || '').split('\n').map((l) => '> ' + l).join('\n')}`].filter(Boolean).join('\n\n'),
+    attachments: [],
+    carry: [],
+    inReplyTo: init.inReplyTo,
+    references: init.references,
+    replyTo: init.replyTo,
+    draftOf: null,
+  };
+  if (!draft.to.length || draft.to.some((a) => !isEmail(a.address))) throw new Error('这封信没有可用的回信地址，请在写信窗口里填写');
+  if (hasBlank(bodyText)) throw new Error('回复里还有【】没有填');
+  if (mentionsFile(draft)) {
+    const r = await choiceDialog({ title: '忘记添加附件了吗？', message: '回复里提到了附件，但从这里直接发送不带文件。', buttons: [{ label: '去写信窗口添加', value: 'edit', primary: true }, { label: '仍然发送', value: 'send' }, { label: '取消', value: null }] });
+    if (r === 'edit') {
+      openCompose({ mode: 'reply', source, prefill: { body: bodyText } });
+      return false;
+    }
+    if (!r) return false;
+  }
+  if (!Number(state.settings.sendDelay ?? 8)) {
+    const r = await choiceDialog({ title: `发给 ${draft.to.map((a) => a.name || a.address).join('、')}？`, message: '设置里关闭了发送撤回，点了就会立即发出。', buttons: [{ label: '发送', value: true, primary: true }, { label: '取消', value: false }] });
+    if (!r) return false;
+  }
+  await queueSend(draft, { source, reopen: () => toast('已撤回，没有发出', 'success') });
+  return true;
+}
+
 export async function openCompose(opts = { mode: 'new' }) {
   if (!state.accounts.length) return toast('请先添加一个邮箱', 'error');
   if (current) {
@@ -265,7 +443,7 @@ export async function openCompose(opts = { mode: 'new' }) {
   }
   let init;
   try {
-    init = await prepare(opts);
+    init = opts.mode === 'restore' ? restoreInit(opts.draft) : await prepare(opts);
   } catch (err) {
     return toast('无法载入原邮件：' + err.message, 'error', 4000);
   }
@@ -281,6 +459,11 @@ export async function openCompose(opts = { mode: 'new' }) {
     return files;
   }
   if (init.carry) registerFiles(init.carry, true);
+  // 撤回 / 没发出去的：附件照原样放回来
+  if (opts.mode === 'restore') {
+    files.push(...(opts.draft.attachments || []));
+    for (const a of opts.draft.carryFiles || []) carry.push({ ...a, keep: true });
+  }
 
   const selectedSources = () => {
     const groups = new Map();
@@ -291,7 +474,7 @@ export async function openCompose(opts = { mode: 'new' }) {
     }
     return [...groups.values()];
   };
-  let dirty = false;
+  let dirty = opts.mode === 'restore';
   let busy = false;
 
   const content = h(`<div class="compose">
@@ -325,7 +508,7 @@ export async function openCompose(opts = { mode: 'new' }) {
     <button class="btn btn-primary" data-a="send">${icon('send', 15)}发送</button>
   </div>`);
 
-  const titles = { new: '写邮件', reply: '回复', replyAll: '全部回复', forward: '转发', draft: '编辑草稿' };
+  const titles = { new: '写邮件', reply: '回复', replyAll: '全部回复', forward: '转发', draft: '编辑草稿', restore: '写邮件' };
   const fields = { to: recipientField(init.to), cc: recipientField(init.cc), bcc: recipientField(init.bcc) };
   for (const [k, f] of Object.entries(fields)) content.querySelector(`[data-f=${k}]`).appendChild(f.el);
 
@@ -507,10 +690,13 @@ export async function openCompose(opts = { mode: 'new' }) {
     cc: fields.cc.value,
     bcc: fields.bcc.value,
     subject: subject.value.trim(),
-    html: `<div style="font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;font-size:14px;line-height:1.6">${body.innerHTML}</div>`,
+    html: wrapHtml(body.innerHTML),
     text: body.innerText,
-    attachments: files.map((f) => ({ path: f.path, name: f.name })),
+    attachments: files.map((f) => ({ path: f.path, name: f.name, size: f.size })),
     carry: selectedSources(),
+    // 下面两样只给“撤回后重新打开”用
+    carryFiles: carry.filter((a) => a.keep).map(({ checkbox, keep, ...a }) => a),
+    editorHtml: body.innerHTML,
     inReplyTo: init.inReplyTo,
     references: init.references,
     replyTo: init.replyTo,
@@ -535,15 +721,27 @@ export async function openCompose(opts = { mode: 'new' }) {
       const r = await choiceDialog({ title: '这封邮件没有主题', message: '确定不写主题直接发送吗？', buttons: [{ label: '仍然发送', value: true, primary: true }, { label: '返回填写', value: false }] });
       if (!r) return subject.focus();
     }
+    // AI 起草时留给用户填的【】（不看签名和引用的原文）
+    const mine = body.cloneNode(true);
+    mine.querySelectorAll('blockquote,.quote-head,.sig').forEach((x) => x.remove());
+    if (hasBlank(mine.textContent)) {
+      const r = await choiceDialog({ title: '还有【】没有填', message: '正文里还留着要你填的地方，直接发出去对方会看到。', buttons: [{ label: '返回填写', value: false, primary: true }, { label: '仍然发送', value: true }] });
+      if (!r) return;
+    }
     if (/附件|attach/i.test(d.text + d.subject) && !d.attachments.length && !d.carry.length) {
       const r = await choiceDialog({ title: '忘记添加附件了吗？', message: '邮件里提到了“附件”，但还没有添加任何文件。', buttons: [{ label: '仍然发送', value: true, primary: true }, { label: '返回添加', value: false }] });
       if (!r) return;
     }
     setBusy(true, '正在发送');
     try {
-      await api.mail.send(d);
-      contactsCache = null;
-      toast('已发送', 'success');
+      if (Number(state.settings.sendDelay ?? 8)) {
+        const replied = d.replyTo && findMessage(msgKey(d.replyTo));
+        await queueSend(d, { source: replied, reopen: () => reopenDraft(d) });
+      } else {
+        await api.mail.send(d);
+        contactsCache = null;
+        toast('已发送', 'success');
+      }
       finish();
     } catch (err) {
       setBusy(false);

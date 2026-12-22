@@ -8,11 +8,14 @@ export const topOverlay = () => {
 };
 
 let toastHost = null;
-export function toast(message, type = 'info', ms = 2400) {
+function host() {
   if (!toastHost) {
     toastHost = h('<div class="toast-host"></div>');
     document.body.appendChild(toastHost);
   }
+}
+export function toast(message, type = 'info', ms = 2400) {
+  host();
   const el = h(`<div class="toast toast-${type}">${escapeHtml(message)}</div>`);
   toastHost.appendChild(el);
   requestAnimationFrame(() => el.classList.add('show'));
@@ -20,6 +23,35 @@ export function toast(message, type = 'info', ms = 2400) {
     el.classList.remove('show');
     setTimeout(() => el.remove(), 300);
   }, ms);
+}
+
+// 带一个按钮的提示（“撤销”“重新编辑”），底下的细条走完就消失；ms 为 0 时一直留着
+let undoable = null; // 最近一个能撤销的，按 Z 也行
+export function actionToast({ text, action, ms = 6000, type = 'info', onAction, undo = false }) {
+  host();
+  const el = h(`<div class="toast toast-${type} toast-action"><span class="toast-text">${escapeHtml(text)}</span><button>${escapeHtml(action)}${undo ? '<kbd>Z</kbd>' : ''}</button>${ms ? `<i style="animation-duration:${ms}ms"></i>` : `<button class="toast-x" title="关闭">${icon('close', 12)}</button>`}</div>`);
+  toastHost.appendChild(el);
+  requestAnimationFrame(() => el.classList.add('show'));
+  let timer = null;
+  const close = () => {
+    clearTimeout(timer);
+    if (undoable === act) undoable = null;
+    el.classList.remove('show');
+    setTimeout(() => el.remove(), 300);
+  };
+  const act = () => {
+    close();
+    onAction();
+  };
+  el.querySelector('button').onclick = act;
+  const x = el.querySelector('.toast-x');
+  if (x) x.onclick = close;
+  if (undo) undoable = act;
+  if (ms) timer = setTimeout(close, ms);
+  return { close };
+}
+export function undoLast() {
+  if (undoable) undoable();
 }
 
 // 通用对话框：content 是元素；返回 { el, close }

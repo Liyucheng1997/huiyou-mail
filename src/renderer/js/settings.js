@@ -76,11 +76,15 @@ function general(main) {
 
   const card2 = h('<div class="set-card"></div>');
   card2.appendChild(row('新邮件通知', '窗口不在前台时，用系统通知提醒', switchEl(s.notifications, (v) => save({ notifications: v }))));
+  card2.appendChild(row('到期提醒', '邮件里有截止时间、还没办的事，前一天提醒一次（夜里不打扰）', switchEl(s.dueReminders !== false, (v) => save({ dueReminders: v }))));
   card2.appendChild(row('关闭窗口时留在托盘', '继续在后台收信；从托盘图标右键退出', switchEl(s.closeToTray, (v) => save({ closeToTray: v }))));
   card2.appendChild(row('开机自动启动', '启动时最小化到托盘', switchEl(s.openAtLogin, (v) => save({ openAtLogin: v }))));
   main.appendChild(card2);
 
   const card3 = h('<div class="set-card"></div>');
+  const undo = h(`<select class="input">${[0, 5, 8, 15, 30].map((n) => `<option value="${n}" ${n === Number(s.sendDelay ?? 8) ? 'selected' : ''}>${n ? `${n} 秒内可以撤回` : '立即发出'}</option>`).join('')}</select>`);
+  undo.onchange = () => save({ sendDelay: Number(undo.value) });
+  card3.appendChild(row('发送后撤回', '点“发送”后先等几秒再真的发出去，发错了还来得及', undo));
   card3.appendChild(row('点开邮件就标为已读', '', switchEl(s.markReadOnOpen !== false, (v) => save({ markReadOnOpen: v }))));
   card3.appendChild(row('自动显示远程图片', '关闭时可防止发件人通过图片追踪你是否读过邮件', switchEl(s.loadRemoteImages, (v) => save({ loadRemoteImages: v }))));
   main.appendChild(card3);
@@ -244,8 +248,21 @@ async function ai(main, refresh) {
   );
   const days = h(`<select class="input">${[1, 2, 3, 5, 7, 14].map((n) => `<option value="${n}" ${n === (Number(state.settings.aiDays) || 3) ? 'selected' : ''}>最近 ${n} 天</option>`).join('')}</select>`);
   days.onchange = () => save({ aiDays: Number(days.value) });
-  daily.appendChild(row('整理范围', '“邮件总览”里显示多久以内收到的邮件；范围越大，第一次整理越久、用的订阅额度越多', days));
+  daily.appendChild(row('整理范围', '“邮件总览”里显示多久以内收到的邮件；更早但还没办完的会一直留着。范围越大，第一次整理越久、用的订阅额度越多', days));
   daily.appendChild(row('连附件一起读', 'PDF、图片、Word、Excel、PowerPoint 和文本附件的内容也交给 AI 看（单个附件过大时会跳过）', switchEl(state.settings.aiAttachments !== false, (v) => save({ aiAttachments: v }))));
+  daily.appendChild(row('盯着没回音的信', '你发出去、过了几天还没人回的信，AI 看一眼是不是真的在等答复，是的话放进“在等对方”并起草催问。已发送的这几封会交给 Claude，每封只看一次', switchEl(state.settings.aiFollowUp !== false, (v) => save({ aiFollowUp: v }))));
+  const wait = h(`<select class="input">${[2, 3, 5, 7, 14].map((n) => `<option value="${n}" ${n === (Number(state.settings.aiFollowDays) || 3) ? 'selected' : ''}>${n} 天没回音</option>`).join('')}</select>`);
+  wait.onchange = () => save({ aiFollowDays: Number(wait.value) });
+  daily.appendChild(row('多久算没回音', '', wait));
+  const lessons = await api.triage.lessons();
+  const forget = h('<button class="btn btn-sm">全部忘掉</button>');
+  forget.disabled = !lessons;
+  forget.onclick = async () => {
+    await api.triage.clearLessons();
+    toast('已忘掉', 'success', 1500);
+    refresh();
+  };
+  daily.appendChild(row('你教过它的', lessons ? `记住了 ${lessons} 次你手动改的分类，整理时会照着来` : '分错时在邮件的 AI 卡片上改掉，它会记住，以后同类邮件照你的来分', forget));
   main.appendChild(daily);
 
   main.appendChild(h('<div class="set-section-title">Claude</div>'));

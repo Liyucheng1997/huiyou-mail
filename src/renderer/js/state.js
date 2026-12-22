@@ -1,6 +1,6 @@
 // 全局状态与常用操作。界面各部分通过 bus 事件刷新。
 import { bus, msgKey, parseKey } from './util.js';
-import { toast } from './ui.js';
+import { toast, actionToast } from './ui.js';
 
 export const state = {
   accounts: [],
@@ -19,7 +19,8 @@ export const state = {
   settings: {},
   collapsed: {}, // 侧栏折叠
   // AI 整理：triaged = “邮件总览”里的邮件（带整理结果），pending = 还没整理的封数，status = 进度
-  triage: { triaged: [], pending: 0, status: { state: 'idle', ready: false, days: 3 } },
+  triage: { triaged: [], pending: 0, waiting: [], status: { state: 'idle', ready: false, days: 3 } },
+  sending: new Set(), // 回复已经点了发送、还在等撤回的那几秒的邮件 key
   briefList: false, // 总览页手动展开分组列表
   aiOpen: { promo: false, done: false }, // “邮件总览”里默认收起的两组
 };
@@ -60,14 +61,14 @@ export const CATS = [
 ];
 export const catOf = (id) => CATS.find((c) => c.id === id) || CATS[2];
 // 已处理：自己点了“已处理”，或者要回复的那封已经回了
-export const aiDone = (m) => !!m.ai && (m.ai.done || (m.ai.category === 'reply' && m.answered));
+export const aiDone = (m) => !!m.ai && (m.ai.done || (m.ai.category === 'reply' && (m.answered || state.sending.has(msgKey(m)))));
 const PRI = { high: 0, normal: 1, low: 2 };
-// 把“邮件总览”的邮件按 需要回复 / 需要处理 / 知道就行 / 广告 / 已处理 分组；组内先急后缓、先新后旧
+// 把“邮件总览”的邮件按 需要回复 / 需要处理 / 知道就行 / 广告 / 已处理 分组；组内先急后缓，再看哪个先到期，最后先新后旧
 export function aiGroups(list = state.triage.triaged) {
   const groups = { reply: [], todo: [], info: [], promo: [], done: [] };
   for (const m of list) if (m.ai) groups[aiDone(m) ? 'done' : m.ai.category in groups ? m.ai.category : 'info'].push(m);
   for (const [id, g] of Object.entries(groups)) {
-    g.sort((a, b) => (id === 'reply' || id === 'todo' ? (PRI[a.ai.priority] ?? 1) - (PRI[b.ai.priority] ?? 1) : 0) || b.date - a.date);
+    g.sort((a, b) => (id === 'reply' || id === 'todo' ? (PRI[a.ai.priority] ?? 1) - (PRI[b.ai.priority] ?? 1) || (a.ai.dueAt || 9e15) - (b.ai.dueAt || 9e15) : 0) || b.date - a.date);
   }
   return groups;
 }
@@ -144,7 +145,7 @@ export async function refreshTriage() {
     return state.triage;
   }
   if (seq !== triageSeq) return state.triage;
-  state.triage = { triaged: res.messages, pending: res.pending, status: res.status };
+  state.triage = { triaged: res.messages, pending: res.pending, waiting: res.waiting || [], status: res.status };
   bus.emit('triage');
   return state.triage;
 }
@@ -282,12 +283,26 @@ function removeLocal(msgs) {
 
 async function run(msgs, fn, okText) {
   try {
-    await Promise.all(groups(msgs).map(fn));
-    if (okText) toast(okText, 'success');
+    const res = await Promise.all(groups(msgs).map(fn));
+    // 移动类的操作会带回撤销凭据
+    const undo = res.map((r) => r && r.undo).filter(Boolean);
+    if (undo.length) actionToast({ text: okText, action: '撤销', type: 'success', undo: true, onAction: () => undoMoves(undo) });
+    else if (okText) toast(okText, 'success');
   } catch (err) {
     toast(err.message, 'error', 4000);
   }
   // 主进程那边已经是最终结果（成功了就是改好的，失败了已经改回去），以它为准再对一次
+  loadMessages();
+  refreshUnread();
+}
+
+async function undoMoves(ids) {
+  try {
+    await Promise.all(ids.map((id) => api.mail.undo(id)));
+    toast('已放回原处', 'success');
+  } catch (err) {
+    toast('撤销失败：' + err.message, 'error', 5000);
+  }
   loadMessages();
   refreshUnread();
 }
@@ -381,8 +396,10 @@ export function markDone(msgs, done = true) {
 
 export function setCategory(m, category) {
   if (!m.ai) return;
+  if (m.ai.category === category) return;
   const [key] = patchAi([m], { category, done: false });
-  api.triage.setCategory({ key, category });
+  api.triage.setCategory({ key, category, hint: { from: m.from.address, subject: m.subject } });
+  toast('记住了，以后这类邮件会照你的来分', 'success', 2600);
 }
 
 export function runTriage() {

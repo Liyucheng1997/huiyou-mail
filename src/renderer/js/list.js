@@ -1,5 +1,5 @@
 // 邮件列表：按日期分组，未读蓝点、星标、附件、账户标记；支持多选、右键菜单、拖到文件夹
-import { $, h, escapeHtml, bus, shortDate, dayGroup, displayName, initials, msgKey, pecInfo, pecTag } from './util.js';
+import { $, h, escapeHtml, bus, shortDate, dayGroup, displayName, initials, msgKey, pecInfo, pecTag, dueInfo } from './util.js';
 import { attachmentBadge } from './attachments.js';
 import { icon } from './icons.js';
 import {
@@ -170,6 +170,8 @@ function aiRowHtml(m) {
   if (a.risk) meta.push(`<span class="ai-meta danger"><span class="state-dot danger"></span>疑似钓鱼</span>`);
   if (!done && a.priority === 'high' && !a.risk) meta.push(`<span class="ai-meta warn"><span class="state-dot warning"></span>尽快</span>`);
   if (a.deadline) meta.push(`<span class="ai-meta due">${icon('clock', 12)}${escapeHtml(a.deadline)}</span>`);
+  const due = !done && dueInfo(a);
+  if (due && !(due.late && a.category === 'info')) meta.push(`<span class="due-chip ${due.tone}">${due.label}</span>`);
   return `<div class="mrow airow cat-${done ? 'done' : a.category in GROUP_LABEL ? a.category : 'info'} ${m.seen ? '' : 'unread'} ${done ? 'done' : ''} ${state.selected.has(key) ? 'selected' : ''}" data-key="${escapeHtml(key)}" draggable="true">
     <span class="mrow-dot"></span>
     <span class="avatar">${escapeHtml(initials(m.from))}</span>

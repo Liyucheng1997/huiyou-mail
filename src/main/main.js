@@ -18,6 +18,8 @@ const providers = require('./providers');
 const oauth = require('./oauth');
 const ai = require('./ai-service');
 const triage = require('./triage-service');
+const followup = require('./followup-service');
+const outbox = require('./outbox');
 const updater = require('./update-service');
 
 const isDev = process.argv.includes('--dev');
@@ -210,6 +212,31 @@ function notify({ accountId, path: p, newMessages }) {
   n.show();
 }
 
+// ---------- 到期提醒 ----------
+function remindDue() {
+  const s = store.settings.get();
+  if (s.dueReminders === false || !Notification.isSupported()) return;
+  const list = triage.takeReminders();
+  if (!list.length) return;
+  const today = new Date().toDateString();
+  const when = (m) => {
+    const d = new Date(m.ai.dueAt);
+    const time = m.ai.dueTimed ? ` ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` : '';
+    return (d.toDateString() === today ? '今天' : '明天') + time;
+  };
+  const n = new Notification({
+    title: list.length > 1 ? `${list.length} 件事快到期了` : `${when(list[0])}到期`,
+    body: list.length > 1 ? list.slice(0, 3).map((m) => `${when(m)}：${m.ai.summary}`).join('\n') : list[0].ai.summary,
+    icon: iconPath(),
+  });
+  n.on('click', () => {
+    showWindow();
+    if (list.length > 1) send('app:command', 'overview');
+    else send('mail:open', { accountId: list[0].accountId, path: list[0].path, uid: list[0].uid });
+  });
+  n.show();
+}
+
 // ---------- IPC ----------
 function handle(channel, fn) {
   ipcMain.handle(channel, async (_e, ...args) => {
@@ -243,7 +270,7 @@ function registerIpc() {
     const next = store.settings.set(patch);
     if ('syncInterval' in patch) scheduleSync();
     if ('aiEffort' in patch || 'claudePath' in patch) ai.reset();
-    if (patch.aiAuto === true || 'aiDays' in patch || 'claudePath' in patch) triage.autoSoon(1000);
+    if (patch.aiAuto === true || patch.aiFollowUp === true || 'aiDays' in patch || 'claudePath' in patch) triage.autoSoon(1000);
     if (patch.aiAuto === false) triage.stop();
     if ('openAtLogin' in patch) app.setLoginItemSettings({ openAtLogin: !!patch.openAtLogin, args: ['--hidden'] });
     return next;
@@ -322,13 +349,19 @@ function registerIpc() {
   handle('triage:list', () => triage.list());
   handle('triage:status', () => triage.status());
   handle('triage:run', () => {
-    triage.start().catch(() => {}); // 进度通过 triage:status 事件推送
+    triage
+      .start()
+      .catch(() => {})
+      .then(triage.checkFollowUps); // 进度通过 triage:status 事件推送
     return true;
   });
   handle('triage:stop', () => triage.stop());
   handle('triage:one', (ref) => triage.one(ref));
   handle('triage:done', ({ keys, done }) => triage.setDone(keys, done));
-  handle('triage:set-category', ({ key, category }) => triage.setCategory(key, category));
+  handle('triage:set-category', ({ key, category, hint }) => triage.setCategory(key, category, hint));
+  handle('triage:lessons', () => triage.lessonCount());
+  handle('triage:clear-lessons', () => triage.clearLessons());
+  handle('followup:done', ({ key, done }) => followup.setDone(key, done));
   handle('blocklist:list', () => store.blocklist.list());
   handle('blocklist:add', ({ senders, reason }) => store.blocklist.add(senders, reason));
   handle('blocklist:remove', (senders) => store.blocklist.remove(senders));
@@ -371,7 +404,11 @@ function registerIpc() {
   handle('mail:search', ({ accountId, path: p, query }) => mail.search(accountId, p, query));
   handle('mail:create-folder', ({ accountId, name }) => mail.createFolder(accountId, name));
   handle('mail:contacts', () => mail.contacts());
+  handle('mail:undo', (id) => mail.undoMove(id));
   handle('mail:send', (draft) => mail.send(draft));
+  handle('outbox:queue', ({ draft, delay }) => outbox.queue(draft, delay));
+  handle('outbox:cancel', (id) => outbox.cancel(id));
+  handle('outbox:take', (id) => outbox.take(id));
   handle('mail:save-draft', (draft) => mail.saveDraft(draft));
 
   handle('mail:save-attachment', async ({ accountId, path: p, uid, index }) => {
@@ -429,6 +466,15 @@ app.whenReady().then(() => {
   });
   ai.init((channel, payload) => send(channel, payload));
   triage.init((channel, payload) => send(channel, payload));
+  outbox.init((channel, payload) => {
+    send(channel, payload);
+    // 窗口收起来了也要让人知道没发出去
+    if (payload.state === 'failed' && !(win && win.isVisible() && win.isFocused()) && Notification.isSupported()) {
+      const n = new Notification({ title: '邮件没有发出去', body: `${payload.subject || '（无主题）'}\n${payload.error || ''}`.trim(), icon: iconPath() });
+      n.on('click', showWindow);
+      n.show();
+    }
+  });
   registerIpc();
   createWindow();
   createTray();
@@ -437,11 +483,14 @@ app.whenReady().then(() => {
     send,
     beforeInstall: () => {
       quitting = true;
+      return outbox.flush();
     },
   });
   scheduleSync();
   // 启动后先同步一次（界面会显示缓存，再刷新），收完让 AI 把新邮件读一遍
-  setTimeout(() => syncAll().then(() => triage.autoSoon(500)), 600);
+  setTimeout(() => syncAll().then(() => (triage.autoSoon(500), outbox.rescue())), 600);
+  setTimeout(remindDue, 60 * 1000);
+  setInterval(remindDue, 10 * 60 * 1000);
   // 休眠醒来：旧连接已经失效，换新的再收一次，不然要干等到超时
   powerMonitor.on('resume', () => {
     mail.dropConnections();
@@ -449,8 +498,17 @@ app.whenReady().then(() => {
   });
 });
 
-app.on('before-quit', () => {
+let flushed = false;
+app.on('before-quit', (e) => {
   quitting = true;
+  // 还有信等着发：发完再退
+  if (outbox.pending() && !flushed) {
+    e.preventDefault();
+    outbox.flush().finally(() => {
+      flushed = true;
+      app.quit();
+    });
+  }
 });
 
 app.on('window-all-closed', () => {
@@ -460,6 +518,7 @@ app.on('window-all-closed', () => {
 app.on('will-quit', () => {
   ai.reset();
   triage.stop();
+  followup.stop();
   triage.flush();
   mail.disconnectAll();
 });

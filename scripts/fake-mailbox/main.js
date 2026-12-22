@@ -7,6 +7,8 @@
 // 可选的环境变量：
 //   FAKE_IMAP_DELAY=3000   每条取标记 / 改标记的命令慢 3 秒（模拟慢服务器，测“点了已读又变回未读”这类问题）
 //   FAKE_BODY_DELAY=4000   下载正文慢 4 秒
+//   FAKE_SMTP_FAIL=1       发信一律失败（测“没有发出去”）
+// 发信不会真的发：记在内存里，再存进假的“已发送”。
 // AI 整理会真的调用本机的 Claude Code（用订阅额度）；不想调用就先在数据目录的 settings.json 里写 {"aiAuto": false}。
 const path = require('path');
 const fs = require('fs');
@@ -16,12 +18,14 @@ if (!process.env.HUIYOU_USER_DATA) process.env.HUIYOU_USER_DATA = path.join(os.t
 const DELAY = Number(process.env.FAKE_IMAP_DELAY || 0); // 每条改标记 / 取标记命令的延迟（毫秒），模拟慢服务器
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const data = require('./data');
+const { simpleParser } = require(require.resolve('mailparser', { paths: [project] }));
 const MailComposer = require(require.resolve('nodemailer/lib/mail-composer', { paths: [project] }));
 
 const SPECIAL = { INBOX: '\\Inbox', Sent: '\\Sent', Drafts: '\\Drafts', Archive: '\\Archive', Junk: '\\Junk', Trash: '\\Trash' };
 const server = {}; // accountId -> { path -> { uidValidity, uidNext, messages: [...] } }
 const log = [];
-global.__fakeImap = { server, log };
+const outgoing = []; // “发出去”的信
+global.__fakeImap = { server, log, outgoing };
 
 async function build() {
   for (const acc of data.accounts) {
@@ -38,6 +42,7 @@ async function build() {
           to,
           subject: m.subject,
           text: m.text,
+          html: m.html,
           date,
           messageId, inReplyTo: m.inReplyTo, references: m.references,
           attachments: m.attachments || [],
@@ -174,6 +179,7 @@ class ImapFlow {
     const list = this.box(this.mailbox.path).messages;
     if (crit.seen === false) return list.filter((m) => !m.flags.has('\\Seen')).map((m) => m.uid);
     if (crit.uid) return parseRange(crit.uid, list, true).map((m) => m.uid);
+    if (crit.header) return list.filter((m) => m.envelope.messageId === crit.header['Message-ID']).map((m) => m.uid);
     const q = String(crit.gmraw || (crit.or && crit.or[0].subject) || '').toLowerCase();
     return list.filter((m) => `${m.envelope.subject} ${m.textBuf}`.toLowerCase().includes(q)).map((m) => m.uid);
   }
@@ -194,14 +200,30 @@ class ImapFlow {
     const dst = this.box(dest);
     const pick = new Set(parseRange(range, src.messages, !!opts.uid));
     src.messages = src.messages.filter((m) => !pick.has(m));
-    for (const m of pick) dst.messages.push({ ...m, uid: dst.uidNext++ });
+    const uidMap = new Map();
+    for (const m of pick) {
+      uidMap.set(m.uid, dst.uidNext);
+      dst.messages.push({ ...m, uid: dst.uidNext++ });
+    }
+    // 不支持 UIDPLUS 的服务器不给新编号：FAKE_NO_UIDPLUS=1
+    return process.env.FAKE_NO_UIDPLUS ? {} : { uidMap };
   }
   async messageDelete(range, opts) {
     const src = this.box(this.mailbox.path);
     const pick = new Set(parseRange(range, src.messages, !!opts.uid));
     src.messages = src.messages.filter((m) => !pick.has(m));
   }
-  async append() {}
+  async append(p, raw, flags) {
+    const mail = await simpleParser(raw);
+    const box = this.box(p);
+    const text = Buffer.from(mail.text || '', 'utf8');
+    const list = (v) => (v ? v.value.map((a) => ({ name: a.name, address: a.address })) : []);
+    box.messages.push({
+      uid: box.uidNext++, flags: new Set(flags), raw, textBuf: text, size: raw.length, internalDate: mail.date || new Date(),
+      bodyStructure: { type: 'text/plain', part: '1', encoding: '8bit', parameters: { charset: 'utf-8' }, size: text.length },
+      envelope: { date: mail.date, subject: mail.subject || '', from: list(mail.from), to: list(mail.to), cc: list(mail.cc), messageId: mail.messageId, inReplyTo: mail.inReplyTo || '' },
+    });
+  }
   async mailboxCreate(name) {
     server[this.accountId][name] = { uidValidity: 1, uidNext: 1, messages: [] };
   }
@@ -215,6 +237,17 @@ function patch(name, exports) {
 (async () => {
   await build();
   patch('imapflow', { ImapFlow });
+  patch('nodemailer', {
+    createTransport: () => ({
+      async sendMail(mail) {
+        if (process.env.FAKE_SMTP_FAIL) throw new Error('假服务器：拒绝发信');
+        outgoing.push(mail);
+        log.push(['send', mail.envelope.to.join()]);
+      },
+      async verify() {},
+      close() {},
+    }),
+  });
   // 第一次用这个数据目录：写入两个假账户
   const dir = process.env.HUIYOU_USER_DATA;
   fs.mkdirSync(dir, { recursive: true });

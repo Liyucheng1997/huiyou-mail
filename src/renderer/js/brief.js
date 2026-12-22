@@ -1,12 +1,13 @@
 // 邮件总览：在“邮件总览”里没点开邮件时，阅读区显示 AI 整理好的结果——
 // 先是等你回复的（带拟好的回复），再是要处理的事，然后是知道就行的，广告只留一行。
 // 四类各有自己的颜色（--cat），要处理和知道就行都是清单：勾掉就是处理完了，也一并标为已读。
-import { h, escapeHtml, displayName, initials, shortDate, msgKey, bus } from './util.js';
+import { h, escapeHtml, displayName, initials, shortDate, msgKey, bus, dueInfo } from './util.js';
 import { attachmentBadge } from './attachments.js';
 import { icon } from './icons.js';
-import { state, api, aiGroups, select, markDone, setFlags, trash, runTriage, accountById, findMessage } from './state.js';
+import { state, api, aiGroups, aiDone, select, setView, markDone, setFlags, trash, runTriage, accountById, findMessage } from './state.js';
 import { openCompose } from './compose.js';
 import { confirmDialog } from './ui.js';
+import { replyHtml, replyButtons, onReplyClick } from './reply-box.js';
 
 const WEEK = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 const INFO_MAX = 12;
@@ -27,7 +28,59 @@ const accLabel = (m) => {
   return acc ? acc.label || acc.email.split('@')[1] || '' : '';
 };
 const who = (m) => displayName(m.from) || '(未知发件人)';
-const markBlanks = (text) => escapeHtml(text).replace(/【[^】\n]{0,80}】/g, (x) => `<mark>${x}</mark>`);
+
+// 今明两天到期、已经过期的，单独提一句
+function dueLead(g) {
+  const all = [...g.reply, ...g.todo].map((m) => dueInfo(m.ai)).filter(Boolean);
+  const late = all.filter((d) => d.late).length;
+  const today = all.filter((d) => !d.late && d.days === 0).length;
+  const tomorrow = all.filter((d) => d.days === 1).length;
+  const bits = [late && `${late} 件已过期`, today && `${today} 件今天到期`, tomorrow && `${tomorrow} 件明天到期`].filter(Boolean);
+  return bits.length ? `其中 ${bits.join('，')}。` : '';
+}
+
+// ---------- 接下来：有截止时间的事，按天排开 ----------
+const AGENDA_DAYS = 7;
+const PER_DAY = 3;
+function agenda() {
+  const list = state.triage.triaged
+    .filter((m) => m.ai.dueAt && !m.ai.risk && m.ai.category !== 'promo' && !aiDone(m))
+    .map((m) => ({ m, d: dueInfo(m.ai) }))
+    // “知道就行”的过了日子就不用再提
+    .filter(({ m, d }) => !(d.late && m.ai.category === 'info'))
+    .sort((a, b) => a.m.ai.dueAt - b.m.ai.dueAt);
+  if (!list.length) return '';
+  const pill = ({ m, d }) => `<button class="apill cat-${m.ai.category} ${d.late ? 'late' : ''}" data-a="open" data-key="${escapeHtml(msgKey(m))}" title="${escapeHtml(`${m.ai.summary}\n${who(m)} · ${m.ai.deadline || d.date}`)}"><span>${d.time ? `<b class="tabular">${d.time}</b>` : ''}${escapeHtml(m.ai.summary)}</span></button>`;
+  const line = (cls, label, items) => `<div class="agenda-line ${cls}"><span class="agenda-label">${label}</span><div>${items.map(({ m, d }) => `<button class="aline" data-a="open" data-key="${escapeHtml(msgKey(m))}"><b class="tabular">${d.late ? d.label : d.date}</b>${escapeHtml(m.ai.summary)}</button>`).join('')}</div></div>`;
+  const late = list.filter(({ d }) => d.late);
+  const near = list.filter(({ d }) => !d.late && d.days < AGENDA_DAYS);
+  const far = list.filter(({ d }) => !d.late && d.days >= AGENDA_DAYS);
+  const now = new Date();
+  const days = Array.from({ length: AGENDA_DAYS }, (_, i) => {
+    const date = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+    const items = near.filter(({ d }) => d.days === i);
+    return `<div class="aday ${i === 0 ? 'today' : ''} ${items.length ? '' : 'none'}">
+      <div class="aday-h"><b class="tabular">${date.getDate()}</b><span>${i === 0 ? '今天' : i === 1 ? '明天' : WEEK[date.getDay()]}</span></div>
+      ${items.slice(0, PER_DAY).map(pill).join('')}${items.length > PER_DAY ? `<div class="aday-more" title="${escapeHtml(items.slice(PER_DAY).map(({ m }) => m.ai.summary).join('\n'))}">还有 ${items.length - PER_DAY} 件</div>` : ''}
+    </div>`;
+  }).join('');
+  return `<section class="brief-sec agenda" data-sec="agenda"><div class="brief-sec-title">${icon('calendar', 19)}<span>接下来</span></div>
+    <div class="agenda-card">${late.length ? line('late', '已过期', late) : ''}${near.length ? `<div class="agenda-days">${days}</div>` : ''}${far.length ? line('', '之后', far.slice(0, 4)) : ''}</div></section>`;
+}
+
+// ---------- 在等对方：自己发出去、过了几天没回音的 ----------
+function waitRow(m) {
+  const to = (m.to || []).map(displayName).join('、');
+  return `<div class="brow wait-row" data-wait="${escapeHtml(m.wait.key)}">
+    <button class="brow-check" data-a="wait-done" title="不等了">${icon('check', 12)}</button>
+    <div class="brow-main">
+      <div class="brow-sum">${escapeHtml(m.wait.what || m.subject)}</div>
+      <div class="brow-meta">${escapeHtml(to)}<span class="sep">·</span>${escapeHtml(m.subject || '(无主题)')}<span class="sep">·</span>${m.wait.days} 天没回音</div>
+    </div>
+    <button class="btn btn-sm btn-quiet" data-a="wait-open">看原信</button>
+    <button class="btn btn-sm btn-soft" data-a="nudge" title="打开写信窗口，催问已经起草好">催一下</button>
+  </div>`;
+}
 
 // 一句话说清今天的情况
 function lead(g, total, st) {
@@ -41,7 +94,7 @@ function lead(g, total, st) {
   const head = st.state === 'running' ? '正在整理来信，已读' : '最近 ' + st.days + ' 天已整理';
   return head + ' ' + total + ' 封，' + (g.reply.length || g.todo.length
     ? g.reply.length + ' 封等你回复，' + g.todo.length + ' 件事待办。'
-    : '暂时没有需要回复或处理的邮件。');
+    : '暂时没有需要回复或处理的邮件。') + dueLead(g);
 }
 
 function banner(st) {
@@ -67,16 +120,16 @@ function replyCard(m) {
     <div class="bcard-top">
       <span class="avatar">${escapeHtml(initials(m.from))}</span>
       <div class="bcard-who">
-        <div class="bcard-name">${escapeHtml(who(m))}${attachmentBadge(m)}${a.priority === 'high' ? '<span class="ai-meta warn"><span class="state-dot warning"></span>尽快</span>' : ''}</div>
+        <div class="bcard-name">${escapeHtml(who(m))}${attachmentBadge(m)}${a.priority === 'high' ? '<span class="ai-meta warn"><span class="state-dot warning"></span>尽快</span>' : ''}${dueInfo(a) ? `<span class="due-chip ${dueInfo(a).tone}">${dueInfo(a).label}</span>` : ''}</div>
         <div class="bcard-sub">${escapeHtml(m.subject || '(无主题)')}</div>
       </div>
       <div class="bcard-date tabular">${accLabel(m) ? `${escapeHtml(accLabel(m))}<span class="sep">·</span>` : ''}${shortDate(m.date)}</div>
     </div>
     <div class="bcard-sum">${escapeHtml(a.summary)}</div>
     ${a.points.length ? `<ul class="ai-card-points">${a.points.slice(0, 4).map((p) => `<li>${escapeHtml(p)}</li>`).join('')}</ul>` : ''}
-    ${a.reply ? `<div class="bcard-reply"><div class="bcard-reply-label">${icon('pen', 12)}建议回复</div><div class="bcard-reply-text">${markBlanks(a.reply)}</div></div>` : ''}
+    ${a.reply ? `<div class="bcard-reply"><div class="bcard-reply-label">${icon('pen', 12)}建议回复</div><div class="bcard-reply-text">${replyHtml(a)}</div></div>` : ''}
     <div class="bcard-actions">
-      <button class="btn btn-sm btn-soft" data-a="reply">${icon('reply', 13)}${a.reply ? '用这段回复' : '回复'}</button>
+      ${a.reply ? replyButtons(a) : `<button class="btn btn-sm btn-soft" data-a="reply">${icon('reply', 13)}回复</button>`}
       <button class="btn btn-sm" data-a="open">看原邮件</button>
       <span class="flex"></span>
       <button class="btn btn-sm btn-quiet" data-a="done">${icon('check', 13)}已处理</button>
@@ -88,7 +141,10 @@ function replyCard(m) {
 function checkRow(m, tip) {
   const a = m.ai;
   const extra = m.attachments ? [attachmentBadge(m)] : [];
-  if (a.deadline) extra.push(`<span class="brow-due">${icon('clock', 12)}${escapeHtml(a.deadline)}</span>`);
+  const due = dueInfo(a);
+  if (a.deadline || due) extra.push(`<span class="brow-due">${icon('clock', 12)}${escapeHtml(a.deadline || due.date)}</span>`);
+  // “知道就行”的只标还没到的，过去了就不用催
+  if (due && !(due.late && a.category === 'info')) extra.push(`<span class="due-chip ${due.tone}">${due.label}</span>`);
   return `<div class="brow ${m.seen ? '' : 'unread'}" data-key="${escapeHtml(msgKey(m))}">
     <button class="brow-check" data-a="done" title="${tip}">${icon('check', 12)}</button>
     <div class="brow-main">
@@ -98,7 +154,7 @@ function checkRow(m, tip) {
   </div>`;
 }
 
-const sectionIcons = { reply: 'reply', todo: 'todo', info: 'book' };
+const sectionIcons = { reply: 'reply', todo: 'todo', info: 'book', wait: 'hourglass' };
 const section = (id, title, n, body, tools = '') =>
   `<section class="brief-sec cat-${id}" data-sec="${id}"><div class="brief-sec-title">${icon(sectionIcons[id], 19)}<span>${title}</span><span class="tabular">${n}</span><span class="flex"></span>${tools}</div>${body}</section>`;
 
@@ -116,6 +172,7 @@ export function renderBrief(root) {
   const g = aiGroups();
   const st = state.triage.status;
   const total = state.triage.triaged.length;
+  const waiting = state.triage.waiting || [];
   const now = new Date();
   const infoShown = infoAll ? g.info : g.info.slice(0, INFO_MAX);
 
@@ -149,10 +206,12 @@ export function renderBrief(root) {
             .join('')}</div>`
         : ''
     }
-    <div class="brief-columns ${g.reply.length && (g.todo.length || g.info.length || g.promo.length) ? 'split' : ''}">
+    ${agenda()}
+    <div class="brief-columns ${g.reply.length && (waiting.length || g.todo.length || g.info.length || g.promo.length) ? 'split' : ''}">
     ${g.reply.length ? section('reply', '等你回复', g.reply.length, `<div class="bcards">${g.reply.map(replyCard).join('')}</div>`) : ''}
     <div class="brief-others">
     ${g.todo.length ? section('todo', '要处理', g.todo.length, `<div class="brows">${g.todo.map((m) => checkRow(m, '标为已处理')).join('')}</div>`) : ''}
+    ${waiting.length ? section('wait', '在等对方', waiting.length, `<div class="brows">${waiting.map(waitRow).join('')}</div>`) : ''}
     ${
       g.info.length
         ? section(
@@ -184,7 +243,7 @@ export function renderBrief(root) {
     const b = e.target.closest('[data-a]');
     const row = e.target.closest('[data-key]');
     const m = row ? findMessage(row.dataset.key) || state.triage.triaged.find((x) => msgKey(x) === row.dataset.key) : null;
-    const act = b ? b.dataset.a : row ? 'open' : null;
+    const act = b ? b.dataset.a : row ? 'open' : e.target.closest('[data-wait]') ? 'wait-open' : null;
     if (!act) return;
     if (act === 'organize') return running ? api.triage.stop() : runTriage();
     if (act === 'list') {
@@ -222,9 +281,22 @@ export function renderBrief(root) {
       if (ok) trash(list);
       return;
     }
+    const waitKey = e.target.closest('[data-wait]')?.dataset.wait;
+    const sent = waitKey && (state.triage.waiting || []).find((x) => x.wait.key === waitKey);
+    if (sent) {
+      if (act === 'wait-done') {
+        state.triage.waiting = state.triage.waiting.filter((x) => x !== sent);
+        api.triage.waitDone({ key: waitKey, done: true });
+        return bus.emit('triage');
+      }
+      if (act === 'nudge') return openCompose({ mode: 'reply', source: sent, prefill: sent.wait.nudge ? { body: sent.wait.nudge } : undefined });
+      await setView({ type: 'folder', accountId: sent.accountId, path: sent.path });
+      return select(msgKey(sent));
+    }
     if (!m) return;
+    if (b && row && onReplyClick(b, row, m, () => renderBrief(root))) return;
     if (act === 'done') return finish([m]);
-    if (act === 'reply') return openCompose({ mode: 'reply', source: m, prefill: m.ai.reply ? { body: m.ai.reply } : undefined });
+    if (act === 'reply') return openCompose({ mode: 'reply', source: m });
     if (act === 'open') {
       if (m.ai.category === 'promo') state.aiOpen.promo = true;
       return select(msgKey(m));

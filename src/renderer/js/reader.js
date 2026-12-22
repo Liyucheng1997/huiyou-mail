@@ -1,5 +1,5 @@
 // 阅读区：工具栏、邮件头、正文（沙箱 iframe，默认拦截远程图片）、附件
-import { $, h, escapeHtml, bus, longDate, displayName, initials, msgKey, pecInfo, pecTag } from './util.js';
+import { $, h, escapeHtml, bus, longDate, displayName, initials, msgKey, pecInfo, pecTag, dueInfo } from './util.js';
 import { icon } from './icons.js';
 import { state, api, findMessage, selectedMessages, setFlags, toggleSeen, toggleFlag, trash, archive, spam, move, folderOf, accountById, accountColorIndex, CATS, catOf, aiDone, markDone, setCategory } from './state.js';
 import { toast, menuAt } from './ui.js';
@@ -8,6 +8,7 @@ import { messageMenu, analyze } from './list.js';
 import { renderBrief } from './brief.js';
 import { attachmentBadge, attachmentsEl, historyFiles, conversation } from './attachments.js';
 import { attachTranslator } from './translate.js';
+import { replyHtml, replyText, replyButtons, onReplyClick } from './reply-box.js';
 
 let root;
 let loadSeq = 0;
@@ -192,16 +193,14 @@ function renderMulti() {
 }
 
 // ---------- AI 摘要卡片 ----------
-// 【】是 AI 留给用户自己填的地方，标出来
-const markBlanks = (text) => escapeHtml(text).replace(/【[^】\n]{0,80}】/g, (x) => `<mark>${x}</mark>`);
-
 function aiCardEl(m) {
   const a = m.ai;
   if (!a) return null;
   const done = aiDone(m);
   const cat = catOf(a.category);
   const facts = [];
-  if (a.deadline) facts.push(`<div class="ai-fact">${icon('clock', 14)}<span><b>时间</b>${escapeHtml(a.deadline)}</span></div>`);
+  const due = !done && dueInfo(a);
+  if (a.deadline || due) facts.push(`<div class="ai-fact">${icon('clock', 14)}<span><b>时间</b>${escapeHtml(a.deadline || due.date)}${due ? `<span class="due-chip ${due.tone}">${due.label}</span>` : ''}</span></div>`);
   if (a.attachments) facts.push(`<div class="ai-fact">${icon('clip', 14)}<span><b>附件</b>${escapeHtml(a.attachments)}</span></div>`);
   const notes = [];
   if (a.unreadFiles && a.unreadFiles.length) notes.push(`没能读取的附件：${a.unreadFiles.join('、')}`);
@@ -223,10 +222,10 @@ function aiCardEl(m) {
     ${
       a.reply
         ? `<div class="ai-reply">
-        <div class="ai-reply-head">${icon('pen', 13)}<span>建议回复</span>${/【/.test(a.reply) ? '<span class="muted">标出来的地方需要你自己填</span>' : ''}</div>
-        <div class="ai-reply-text">${markBlanks(a.reply)}</div>
+        <div class="ai-reply-head">${icon('pen', 13)}<span>建议回复</span>${/【/.test(a.reply) ? '<span class="muted">点标出来的地方选一个或自己填</span>' : ''}</div>
+        <div class="ai-reply-text">${replyHtml(a)}</div>
         <div class="ai-reply-actions">
-          <button class="btn btn-primary btn-sm" data-a="use">${icon('reply', 13)}用这段回复</button>
+          ${done ? `<button class="btn btn-sm" data-a="edit-reply">${icon('reply', 13)}用这段回复</button>` : replyButtons(a)}
           <button class="btn btn-sm" data-a="copy">复制</button>
         </div>
       </div>`
@@ -234,7 +233,7 @@ function aiCardEl(m) {
     }
     ${notes.length ? `<div class="ai-card-note">${escapeHtml(notes.join('；'))}</div>` : ''}
   </div>`);
-  el.dataset.sig = JSON.stringify([a, !!m.answered]);
+  el.dataset.sig = JSON.stringify([a, done]);
   el.onclick = (e) => {
     const b = e.target.closest('[data-a]');
     if (!b) return;
@@ -245,8 +244,8 @@ function aiCardEl(m) {
       return analyze(m);
     }
     if (act === 'cat') return menuAt(b, CATS.map((c) => ({ label: c.label, icon: c.icon, checked: c.id === a.category, onClick: () => setCategory(m, c.id) })));
-    if (act === 'use') return openCompose({ mode: 'reply', source: m, prefill: { body: a.reply } });
-    if (act === 'copy') return navigator.clipboard.writeText(a.reply).then(() => toast('已复制', 'success', 1500));
+    if (onReplyClick(b, el, m, () => el.isConnected && el.replaceWith(aiCardEl(m)))) return;
+    if (act === 'copy') return navigator.clipboard.writeText(replyText(a)).then(() => toast('已复制', 'success', 1500));
   };
   return el;
 }
@@ -258,7 +257,7 @@ function refreshAiCard() {
   const head = root.querySelector('.reader-body > .reader-head');
   if (!m || !head) return;
   const old = root.querySelector('.reader-body > .ai-card');
-  const sig = m.ai ? JSON.stringify([m.ai, !!m.answered]) : '';
+  const sig = m.ai ? JSON.stringify([m.ai, aiDone(m)]) : '';
   if (old && old.dataset.sig === sig) return; // 没变就不动，免得打断正在选的文字
   const next = aiCardEl(m);
   if (old && next) old.replaceWith(next);

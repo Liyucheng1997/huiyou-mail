@@ -8,12 +8,12 @@ import {
 import { initSidebar, statusText } from './sidebar.js';
 import { initList, moveSelection } from './list.js';
 import { initReader, readerAction } from './reader.js';
-import { openCompose, isComposing } from './compose.js';
+import { openCompose, isComposing, initOutbox } from './compose.js';
 import { openSettings } from './settings.js';
 import { openAccountDialog } from './account-dialog.js';
 import { initTheme, isDark, toggleTheme } from './theme.js';
 import { initUpdate, restartToUpdate, openDownload, updateStatus } from './update.js';
-import { toast, topOverlay } from './ui.js';
+import { toast, topOverlay, undoLast } from './ui.js';
 import { initAi, toggleAi, isAiOpen } from './ai-panel.js';
 
 async function boot() {
@@ -38,6 +38,7 @@ async function boot() {
   await loadMessages();
   initUpdate();
   wireEvents();
+  initOutbox();
   if (!state.accounts.length) setTimeout(() => openAccountDialog(), 300);
 }
 
@@ -241,6 +242,7 @@ function wireEvents() {
   });
   api.app.onCommand((cmd) => {
     if (cmd === 'compose') openCompose({ mode: 'new' });
+    if (cmd === 'overview') setView({ type: 'ai' });
   });
 
   document.addEventListener('keydown', onKey);
@@ -317,6 +319,9 @@ function onKey(e) {
       break;
     case 'c':
       openCompose({ mode: 'new' });
+      break;
+    case 'z':
+      undoLast();
       break;
     case 't':
       readerAction('translate');

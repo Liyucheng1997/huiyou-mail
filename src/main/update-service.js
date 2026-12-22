@@ -93,9 +93,8 @@ async function check(isManual = false) {
 
 function install() {
   if (status.state !== 'downloaded') return false;
-  beforeInstall();
-  // 静默安装（沿用原安装位置），装完自动重新打开
-  setImmediate(() => getUpdater().quitAndInstall(true, true));
+  // 静默安装（沿用原安装位置），装完自动重新打开。先等排队中的信发完
+  Promise.resolve(beforeInstall()).finally(() => setImmediate(() => getUpdater().quitAndInstall(true, true)));
   return true;
 }
 

@@ -128,6 +128,21 @@ export function parseKey(key) {
   return { accountId, path: rest.join('|'), uid };
 }
 
+// 截止时间离现在多远：给日程条、待办行用。tone：late 过期 | soon 今明两天 | later
+export function dueInfo(ai, now = Date.now()) {
+  if (!ai || !ai.dueAt) return null;
+  const d = new Date(ai.dueAt);
+  const days = Math.round((startOfDay(d) - startOfDay(new Date(now))) / 86400000);
+  const time = ai.dueTimed ? `${pad(d.getHours())}:${pad(d.getMinutes())}` : '';
+  const late = ai.dueAt < now;
+  let label;
+  if (late) label = days === 0 ? `今天 ${time} 已过` : `过期 ${-days} 天`;
+  else if (days === 0) label = `今天 ${time}`.trim();
+  else if (days === 1) label = `明天 ${time}`.trim();
+  else label = `还有 ${days} 天`;
+  return { days, time, late, label, tone: late ? 'late' : days <= 1 ? 'soon' : 'later', date: `${d.getMonth() + 1}月${d.getDate()}日`, week: WEEK[d.getDay()] };
+}
+
 export function relTime(ts) {
   if (!ts) return '';
   const s = Math.round((Date.now() - ts) / 1000);

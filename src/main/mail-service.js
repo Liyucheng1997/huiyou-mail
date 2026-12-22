@@ -693,6 +693,8 @@ async function doSync(client, accountId, p, sig) {
   saveFolder(accountId, p, data);
   updateFolderCounts(accountId, p, data);
 
+  // 刚撤销删除 / 归档、又放回来的：不是新邮件，不通知，也不再按黑名单处理
+  fresh = fresh.filter((m) => !restored.has(accountId + '\n' + m.messageId));
   const newMessages = firstSync || !known.length ? [] : fresh.filter((m) => !m.seen);
   return { ...publicFolder(data), newMessages, fetched: fresh };
 }
@@ -1156,8 +1158,9 @@ async function takeOut(accountId, p, uids, fn) {
   removeCached(accountId, p, uids);
   changed(accountId, p);
   let failed = null;
+  let result = null;
   try {
-    await withMailbox(accountId, p, fn);
+    result = await withMailbox(accountId, p, fn);
   } catch (err) {
     failed = err;
   }
@@ -1181,12 +1184,55 @@ async function takeOut(accountId, p, uids, fn) {
     changed(accountId, p);
     throw failed;
   }
+  return { result, removed };
 }
 
+// 移动（归档、删除、标垃圾也都是移动）。返回 { undo }：拿它可以放回原处
 async function moveMessages(accountId, p, uids, dest) {
-  if (!uids.length || dest === p) return;
-  await takeOut(accountId, p, uids, (client) => client.messageMove(uids.join(','), dest, { uid: true }));
+  if (!uids.length || dest === p) return null;
+  const { result, removed } = await takeOut(accountId, p, uids, (client) => client.messageMove(uids.join(','), dest, { uid: true }));
   scheduleSync(accountId, dest);
+  const map = result && result.uidMap;
+  const id = crypto.randomUUID();
+  undos.set(id, {
+    accountId,
+    from: p,
+    dest,
+    uids: uids.map((u) => map && map.get(u)).filter(Boolean),
+    // 服务器没告诉新编号的（不支持 UIDPLUS），撤销时按 Message-ID 去找
+    messageIds: removed.filter((m) => m.messageId && !(map && map.get(m.uid))).map((m) => m.messageId),
+    restoredIds: removed.map((m) => m.messageId).filter(Boolean),
+  });
+  if (undos.size > 50) undos.delete(undos.keys().next().value);
+  return { undo: id };
+}
+
+// 撤销移动：把刚拿走的邮件放回原来的文件夹
+const undos = new Map(); // id -> 上面存的那些
+const restored = new Set(); // accountId\nMessage-ID：撤销后放回来的，同步时别当成新邮件
+async function undoMove(id) {
+  const u = undos.get(id);
+  if (!u) throw new Error('已经不能撤销了');
+  const { accountId, from, dest } = u;
+  for (const mid of u.restoredIds) restored.add(accountId + '\n' + mid);
+  const back = await withMailbox(accountId, dest, async (client) => {
+    const uids = [...u.uids];
+    for (const mid of u.messageIds) uids.push(...((await client.search({ header: { 'Message-ID': mid } }, { uid: true })) || []));
+    if (!uids.length) throw new Error('没有找到刚才的邮件，请到目标文件夹里手动移回来');
+    // Gmail 的“所有邮件”里拿不走东西：放回收件箱只是再加上标签
+    const all = folderBySpecial(accountId, '\\All');
+    const keep = !!all && all.path === dest;
+    await (keep ? client.messageCopy(uids.join(','), from, { uid: true }) : client.messageMove(uids.join(','), from, { uid: true }));
+    return keep ? [] : uids;
+  });
+  undos.delete(id);
+  if (back.length) {
+    removeCached(accountId, dest, back);
+    changed(accountId, dest);
+  }
+  // 正在进行的收信可能是在放回之前开始的：等它完，再收一次
+  await Promise.resolve(syncing.get(accountId + '\n' + from)).catch(() => {});
+  await syncFolder(accountId, from);
 }
 
 async function deleteMessages(accountId, p, uids, { permanent = false } = {}) {
@@ -1322,7 +1368,8 @@ function compile(mail, keepBcc = false) {
   return node.build();
 }
 
-async function send(draft) {
+// settle：等存进“已发送”、标“已回复”这些收尾也做完才返回（程序要退出时用）；onSent：信已经发出去了
+async function send(draft, { settle = false, onSent = null } = {}) {
   const acc = store.accounts.get(draft.accountId);
   if (!acc) throw new Error('请选择发件账户');
   const mail = await buildMail(acc, draft);
@@ -1341,23 +1388,28 @@ async function send(draft) {
   } finally {
     if (transport) transport.close();
   }
+  const after = [];
+  if (onSent) onSent();
   // 存一份到“已发送”（Gmail 等会自动保存的跳过）
   if (acc.saveSent !== false) {
     const sent = folderBySpecial(acc.id, '\\Sent');
     if (sent) {
-      getClient(acc.id)
-        .then((c) => c.append(sent.path, archived, ['\\Seen']))
-        .then(() => scheduleSync(acc.id, sent.path))
-        .catch(() => {});
+      after.push(
+        getClient(acc.id)
+          .then((c) => c.append(sent.path, archived, ['\\Seen']))
+          .then(() => scheduleSync(acc.id, sent.path))
+          .catch(() => {})
+      );
     }
   } else {
     const sent = folderBySpecial(acc.id, '\\Sent');
     if (sent) setTimeout(() => scheduleSync(acc.id, sent.path), 3000);
   }
   // 回复后给原邮件加“已回复”标记
-  if (draft.replyTo && draft.replyTo.uid) setFlags(draft.replyTo.accountId, draft.replyTo.path, [draft.replyTo.uid], { answered: true }).catch(() => {});
+  if (draft.replyTo && draft.replyTo.uid) after.push(setFlags(draft.replyTo.accountId, draft.replyTo.path, [draft.replyTo.uid], { answered: true, seen: true }).catch(() => {}));
   // 从草稿发出的：删掉旧草稿
-  if (draft.draftOf && draft.draftOf.uid) deleteMessages(draft.draftOf.accountId, draft.draftOf.path, [draft.draftOf.uid], { permanent: true }).catch(() => {});
+  if (draft.draftOf && draft.draftOf.uid) after.push(deleteMessages(draft.draftOf.accountId, draft.draftOf.path, [draft.draftOf.uid], { permanent: true }).catch(() => {}));
+  if (settle) await Promise.all(after);
   return true;
 }
 
@@ -1448,6 +1500,7 @@ module.exports = {
   setFlags,
   markAllRead,
   moveMessages,
+  undoMove,
   deleteMessages,
   archiveMessages,
   markSpam,
