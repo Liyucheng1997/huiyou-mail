@@ -1,6 +1,7 @@
 // 全局状态与常用操作。界面各部分通过 bus 事件刷新。
 import { bus, msgKey, parseKey } from './util.js';
 import { toast, actionToast } from './ui.js';
+import { playDone } from './sound.js';
 
 export const state = {
   accounts: [],
@@ -389,9 +390,16 @@ function patchAi(msgs, patch) {
   return [...keys];
 }
 
+// 勾掉时响一声的统一入口（总览、列表、邮件卡片都走这里）
+export function doneSound() {
+  if (state.settings.doneSound !== false) playDone();
+}
+
 export function markDone(msgs, done = true) {
   const keys = patchAi(msgs, { done });
-  if (keys.length) api.triage.done({ keys, done });
+  if (!keys.length) return;
+  if (done) doneSound();
+  api.triage.done({ keys, done });
 }
 
 export function setCategory(m, category) {

@@ -4,7 +4,7 @@
 import { h, escapeHtml, displayName, initials, shortDate, msgKey, bus, dueInfo } from './util.js';
 import { attachmentBadge } from './attachments.js';
 import { icon } from './icons.js';
-import { state, api, aiGroups, aiDone, select, setView, markDone, setFlags, trash, runTriage, accountById, findMessage } from './state.js';
+import { state, api, aiGroups, aiDone, select, setView, markDone, doneSound, setFlags, trash, runTriage, accountById, findMessage } from './state.js';
 import { openCompose } from './compose.js';
 import { confirmDialog } from './ui.js';
 import { replyHtml, replyButtons, onReplyClick } from './reply-box.js';
@@ -285,6 +285,7 @@ export function renderBrief(root) {
     const sent = waitKey && (state.triage.waiting || []).find((x) => x.wait.key === waitKey);
     if (sent) {
       if (act === 'wait-done') {
+        doneSound();
         state.triage.waiting = state.triage.waiting.filter((x) => x !== sent);
         api.triage.waitDone({ key: waitKey, done: true });
         return bus.emit('triage');

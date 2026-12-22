@@ -6,6 +6,7 @@ import { openModal, toast, switchEl, segmented, confirmDialog } from './ui.js';
 import { openAccountDialog } from './account-dialog.js';
 import { applyTheme } from './theme.js';
 import { updateStatus } from './update.js';
+import { playDone } from './sound.js';
 
 const SECTIONS = [
   { id: 'general', label: '通用', icon: 'sliders' },
@@ -77,6 +78,10 @@ function general(main) {
   const card2 = h('<div class="set-card"></div>');
   card2.appendChild(row('新邮件通知', '窗口不在前台时，用系统通知提醒', switchEl(s.notifications, (v) => save({ notifications: v }))));
   card2.appendChild(row('到期提醒', '邮件里有截止时间、还没办的事，前一天提醒一次（夜里不打扰）', switchEl(s.dueReminders !== false, (v) => save({ dueReminders: v }))));
+  card2.appendChild(row('完成音效', '勾掉一件事、标为已处理时响一声', switchEl(s.doneSound !== false, (v) => {
+    save({ doneSound: v });
+    if (v) playDone(); // 打开时先听一下
+  })));
   card2.appendChild(row('关闭窗口时留在托盘', '继续在后台收信；从托盘图标右键退出', switchEl(s.closeToTray, (v) => save({ closeToTray: v }))));
   card2.appendChild(row('开机自动启动', '启动时最小化到托盘', switchEl(s.openAtLogin, (v) => save({ openAtLogin: v }))));
   main.appendChild(card2);
