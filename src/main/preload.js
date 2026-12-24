@@ -46,6 +46,7 @@ contextBridge.exposeInMainWorld('api', {
   oauth: { status: call('oauth:status'), start: call('oauth:start'), cancel: call('oauth:cancel') },
   ai: {
     status: call('ai:status'),
+    setKey: call('ai:set-key'),
     send: call('ai:send'),
     interrupt: call('ai:interrupt'),
     reset: call('ai:reset'),

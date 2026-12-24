@@ -1,5 +1,5 @@
 // 写信：新邮件 / 回复 / 全部回复 / 转发 / 编辑草稿。收件人输入带联系人补全，正文是简易富文本。
-import { h, escapeHtml, displayName, fmtSize, bus, msgKey } from './util.js';
+import { h, escapeHtml, displayName, fmtSize, bus, msgKey, keyLabel } from './util.js';
 import { icon } from './icons.js';
 import { state, api, accountById, inboxOf, findMessage, refreshTriage, loadMessages } from './state.js';
 import { openModal, toast, actionToast, choiceDialog, promptDialog, topOverlay } from './ui.js';
@@ -485,9 +485,9 @@ export async function openCompose(opts = { mode: 'new' }) {
     <div class="cf-row ${init.bcc.length ? '' : 'hidden'}" data-row="bcc"><span class="cf-label">密送</span><div class="cf-slot" data-f="bcc"></div></div>
     <div class="cf-row"><span class="cf-label">主题</span><input class="cf-subject" spellcheck="false"></div>
     <div class="cf-tools">
-      <button data-cmd="bold" title="加粗 (Ctrl+B)">${icon('bold', 16)}</button>
-      <button data-cmd="italic" title="斜体 (Ctrl+I)">${icon('italic', 16)}</button>
-      <button data-cmd="underline" title="下划线 (Ctrl+U)">${icon('underline', 16)}</button>
+      <button data-cmd="bold" title="加粗 (${keyLabel('Ctrl+B')})">${icon('bold', 16)}</button>
+      <button data-cmd="italic" title="斜体 (${keyLabel('Ctrl+I')})">${icon('italic', 16)}</button>
+      <button data-cmd="underline" title="下划线 (${keyLabel('Ctrl+U')})">${icon('underline', 16)}</button>
       <span class="tb-sep"></span>
       <button data-cmd="insertUnorderedList" title="项目符号">${icon('list', 16)}</button>
       <button data-cmd="insertOrderedList" title="编号">${icon('listOrdered', 16)}</button>
@@ -501,7 +501,7 @@ export async function openCompose(opts = { mode: 'new' }) {
   </div>`);
   const footer = h(`<div class="modal-footer compose-footer">
     <button class="icon-btn" data-a="attach" title="添加附件">${icon('clip')}</button>
-    <span class="cf-hint muted">Ctrl + Enter 发送</span>
+    <span class="cf-hint muted">${keyLabel('Ctrl + Enter')} 发送</span>
     <span class="flex"></span>
     <button class="btn btn-danger" data-a="discard">丢弃</button>
     <button class="btn" data-a="draft">存草稿</button>

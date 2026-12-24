@@ -87,7 +87,7 @@ function lead(g, total, st) {
   if (!state.accounts.length) return '添加邮箱后，AI 会在你每次打开时把新邮件读一遍，告诉你哪些要回、哪些要办、哪些看一眼就行。';
   if (!total) {
     if (st.state === 'running') return 'AI 正在读你的新邮件，读完会在这里告诉你哪些要回、哪些要办。';
-    if (!st.ready) return 'AI 整理需要你电脑上装有 Claude Code，并且已经登录。';
+    if (!st.ready) return st.problem;
     if (state.triage.pending) return `最近 ${st.days} 天有 ${state.triage.pending} 封邮件还没读。`;
     return `最近 ${st.days} 天没有新邮件。`;
   }
@@ -100,7 +100,7 @@ function lead(g, total, st) {
 function banner(st) {
   // 正在读的进度显示在总览标题和状态栏
   if (st.state === 'running' || !state.accounts.length) return '';
-  if (!st.ready) return `<div class="brief-banner"><div class="brief-banner-row"><span class="state-dot warning"></span><span>没有找到 Claude Code。安装后在终端运行 <code>claude</code> 登录，或者在设置里指定它的位置。</span><span class="flex"></span><button class="btn btn-sm" data-a="settings">去设置</button></div></div>`;
+  if (!st.ready) return `<div class="brief-banner"><div class="brief-banner-row"><span class="state-dot warning"></span><span>${escapeHtml(st.problem)}</span><span class="flex"></span><button class="btn btn-sm" data-a="settings">去设置</button></div></div>`;
   if (st.error) return `<div class="brief-banner"><div class="brief-banner-row"><span class="state-dot danger"></span><span>${escapeHtml(st.error)}</span><span class="flex"></span><button class="btn btn-sm" data-a="run">重试</button></div></div>`;
   if (state.triage.pending) return `<div class="brief-banner"><div class="brief-banner-row"><span class="state-dot"></span><span>还有 ${state.triage.pending} 封邮件没读${st.auto ? '' : '（自动整理已关闭）'}</span><span class="flex"></span><button class="btn btn-sm btn-soft" data-a="run">${icon('sparkle', 13)}现在整理</button></div></div>`;
   return '';

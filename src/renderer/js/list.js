@@ -1,5 +1,5 @@
 // 邮件列表：按日期分组，未读蓝点、星标、附件、账户标记；支持多选、右键菜单、拖到文件夹
-import { $, h, escapeHtml, bus, shortDate, dayGroup, displayName, initials, msgKey, pecInfo, pecTag, dueInfo } from './util.js';
+import { $, h, escapeHtml, bus, shortDate, dayGroup, displayName, initials, msgKey, pecInfo, pecTag, dueInfo, isMac, modKey } from './util.js';
 import { attachmentBadge } from './attachments.js';
 import { icon } from './icons.js';
 import {
@@ -321,7 +321,7 @@ document.addEventListener('click', (e) => {
     if (action === 'done') markDone([m], !aiDone(m));
     return;
   }
-  select(key, { additive: e.ctrlKey || e.metaKey, range: e.shiftKey });
+  select(key, { additive: modKey(e), range: e.shiftKey });
 });
 
 document.addEventListener('dblclick', (e) => {
@@ -393,7 +393,7 @@ export function messageMenu(msgs) {
     },
     { label: '标为垃圾邮件', icon: 'spam', onClick: () => spam(msgs) },
     { label: one ? `拉黑 ${one.from.address || '发件人'}` : '拉黑这些发件人', icon: 'shield', onClick: () => blockSenders(msgs) },
-    { label: '删除', icon: 'trash', shortcut: 'Del', danger: true, onClick: () => trash(msgs) }
+    { label: '删除', icon: 'trash', shortcut: isMac ? '⌫' : 'Del', danger: true, onClick: () => trash(msgs) }
   );
   if (!sameAccount) items.find((i) => i.label === '移动到').disabled = true;
   return items;

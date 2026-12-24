@@ -20,13 +20,13 @@
 - **别名发信**：在账户设置里登记别名（例如学校的另一个地址），写信时可以选它；回复时原邮件发到哪个别名就自动用哪个，别名也不会被当成别人加进抄送
 - **整理**：标为已读/未读、星标、归档、删除、移动、标为垃圾邮件，支持 Ctrl / Shift 多选
 - **搜索**：输入即在本地过滤，回车在服务器上搜索（Gmail 支持 Gmail 搜索语法）
-- **后台收信**：服务器推送（IDLE）+ 定时检查；新邮件系统通知，任务栏图标显示你离开期间新到的邮件数（切回驿站就清零），关闭窗口后留在托盘
+- **后台收信**：服务器推送（IDLE）+ 定时检查；新邮件系统通知，任务栏（Mac 是程序坞）图标显示你离开期间新到的邮件数（切回驿站就清零），关闭窗口后留在托盘（Mac 留在程序坞）
 - **离线可读**：邮件列表和打开过的邮件缓存在本机
-- **问 AI**（Ctrl+J）：对话式地让 AI 查邮件、总结、清理广告、拉黑发件人、起草回复；删除、拉黑等操作会先请你确认。和“邮件总览”一样由你电脑上的 Claude Code 驱动，用你自己的 Claude 订阅，模型 Claude Opus 5.5
+- **问 AI**（Ctrl+J）：对话式地让 AI 查邮件、总结、清理广告、拉黑发件人、起草回复；删除、拉黑等操作会先请你确认。和“邮件总览”一样，可以用你自己的 Claude 订阅（通过电脑上的 Claude Code），也可以填 API Key 直接连。默认模型 Claude Opus 5.6，可在设置里换
 - **AI 翻译**：打开英语、意大利语等外语邮件时，正文上方提示“翻译成中文”，一键翻译（工具栏翻译按钮或按 `T`）；译文缓存在本机，可在设置里开启自动翻译
 - **黑名单**：右键邮件“拉黑”，或让 AI 帮你拉黑；之后这些发件人的新邮件自动进“已删除”
 - **Gmail / Outlook 账号登录（OAuth）**：在浏览器里登录授权，不用应用专用密码；Outlook / Hotmail 个人账户只能这样登录
-- 晨渡（浅色） / 灯火（深色） / 跟随系统；密码和授权令牌用 Windows 系统加密（safeStorage）保存在本机，不上传任何地方
+- 晨渡（浅色） / 灯火（深色） / 跟随系统；密码、授权令牌和 API Key 用系统加密（Windows DPAPI / Mac 钥匙串）保存在本机，不上传任何地方
 
 ## 下载
 
@@ -34,10 +34,19 @@
 
 - `Yizhan-Setup-x.y.z.exe`：**安装版（推荐）**，会在后台自动下载新版本，点“立即重启”即完成更新
 - `Yizhan-x.y.z-portable.exe`：便携版，免安装；有新版本时只提示，需要手动下载
+- `Yizhan-x.y.z-mac.dmg`：Mac 版，Apple 芯片和 Intel 通用，同样在后台自动下载新版本
 
 `latest.yml` 和 `.blockmap` 是自动更新用的文件，不需要下载。
 
 安装包没有代码签名，Windows SmartScreen 可能拦截：点“更多信息 → 仍要运行”。
+
+### 在 Mac 上安装
+
+1. 打开 dmg，把“驿站 Yizhan”拖进“应用程序”。
+2. 第一次打开会提示无法验证开发者：点“完成”，再到 系统设置 → 隐私与安全性，拉到底部点“仍要打开”。只需要做一次。
+3. 如果提示“已损坏”，在终端运行 `xattr -cr "/Applications/驿站 Yizhan.app"` 后再打开。
+
+第一次保存密码或更新之后，系统可能会问能不能使用钥匙串里的“驿站 Safe Storage”（用来加密保存的密码和 API Key），输入开机密码并点“始终允许”。关闭窗口后驿站留在程序坞里继续收信，按 `⌘Q` 才是退出。
 
 ## 添加邮箱
 
@@ -102,7 +111,12 @@
 - “最近有哪些邮件需要我回复？”
 - “帮我回复张伟那封邮件，说我能参加”
 
-**前提**：电脑上装了 [Claude Code](https://claude.com/claude-code)，并在终端运行过 `claude` 登录。驿站会自动找到它（默认 `%USERPROFILE%\.local\bin\claude.exe`），找不到时可在“设置 → AI”里指定路径。“邮件总览”和“问 AI”都要用它，用量计入你的 Claude 订阅。
+**怎么连 Claude**（“设置 → AI → 连接方式”，“邮件总览”、“问 AI”和翻译共用）：
+
+- **Claude 订阅**（Windows 默认）：电脑上装 [Claude Code](https://claude.com/claude-code)，在终端运行一次 `claude` 登录，驿站会自动找到它，找不到时可以指定路径。用量计入你的 Claude 订阅
+- **API Key**（Mac 默认）：填上 [Claude API Key](https://platform.claude.com/settings/keys) 就能用，不用装别的，按用量计费。不想每封新邮件都花钱，可以关掉“自动整理新邮件”，或换成便宜的模型
+
+默认模型 Claude Opus 5.6，也可以选 Sonnet 5.6 或 Haiku 5.5。Opus 5.6 要求 API 账户允许数据保留 30 天；签了零数据保留协议的账户请换别的模型。
 
 **安全**：
 - 删除、归档、移动、标垃圾、拉黑之前，面板里会弹出确认卡片，列出涉及的邮件，你点确认才执行
@@ -123,20 +137,24 @@
 | `Z` | 撤回发送 / 撤销删除、归档、移动 | | |
 | `Esc` | 取消选中（在“邮件总览”里回到概览） | `Ctrl+,` | 设置 |
 
+Mac 上把 `Ctrl` 换成 `⌘`，立即收信是 `⌘R`。
+
 ## 开发
 
 ```bash
 npm install
 npm start          # 运行
 npm run demo       # 用假邮箱运行：两个编出来的邮箱、十几封各类邮件，不连真实邮箱
+npm test           # 用假邮箱和假的 Claude API 跑一遍主要功能，不花额度，Windows 上不弹窗口
 npm run dist       # 打包安装版 + 便携版到 dist/
+npm run dist:mac   # 打包 Mac 的 dmg（只能在 Mac 上运行）
 ```
 
-`npm run demo` 适合改界面和收信逻辑时用：数据在系统临时目录的 `huiyou-demo` 里，不碰正在使用的那份；发信也是假的，只存进假的“已发送”；`FAKE_IMAP_DELAY=3000` 可以模拟慢服务器。说明见 `scripts/fake-mailbox/main.js` 开头。注意 AI 整理会真的调用本机的 Claude Code。
+`npm run demo` 适合改界面和收信逻辑时用：数据在系统临时目录的 `huiyou-demo` 里，不碰正在使用的那份；发信也是假的，只存进假的“已发送”；`FAKE_IMAP_DELAY=3000` 可以模拟慢服务器。说明见 `scripts/fake-mailbox/main.js` 开头。注意 AI 整理会真的调用 Claude（走设置里选的那种接法）。
 
 想让打包出来的版本自带 OAuth 客户端（用户不用自己创建），把客户端 ID 填进 `src/main/oauth-clients.js`。开发时也可以用环境变量 `HUIYOU_GOOGLE_CLIENT_ID`、`HUIYOU_GOOGLE_CLIENT_SECRET`、`HUIYOU_MICROSOFT_CLIENT_ID`。
 
-技术栈：Electron、[Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk)（AI 整理和问答）、[imapflow](https://github.com/postalsys/imapflow)（IMAP）、[nodemailer](https://nodemailer.com/)（SMTP）、[mailparser](https://github.com/nodemailer/mailparser)（解析邮件）。界面是原生 HTML/CSS/JS，没有前端框架。
+技术栈：Electron、[Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk)和 [Anthropic SDK](https://github.com/anthropics/anthropic-sdk-typescript)（AI 整理和问答）、[imapflow](https://github.com/postalsys/imapflow)（IMAP）、[nodemailer](https://nodemailer.com/)（SMTP）、[mailparser](https://github.com/nodemailer/mailparser)（解析邮件）。界面是原生 HTML/CSS/JS，没有前端框架。
 
 ### 发布新版本
 
@@ -149,6 +167,8 @@ npm run dist       # 打包安装版 + 便携版到 dist/
 npm run release -- --local                       # 只打包并更新本机装的版本，先自己用用看
 npm run release -- --skip-build --skip-install   # 满意后接着发布，不用重新打包
 ```
+
+Mac 安装包由 GitHub Actions 打（`.github/workflows/mac.yml`）：Release 发布后自动打包，在 Apple 芯片和 Intel 的 Mac 上各试运行一遍，通过后补传到那个 Release。只想打包试试，推送到 `mac/` 开头的分支，dmg 在那次运行的 Artifacts 里。
 
 ## 许可
 

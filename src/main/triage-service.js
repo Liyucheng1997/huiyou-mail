@@ -16,7 +16,7 @@ const FILE = 'triage.json';
 const KEEP_DAYS = 90; // 整理结果保留多久
 const OPEN_DAYS = 45; // 没办完的事，邮件过了“最近几天”也继续留在总览里，最多留这么久（截止日还没到的一直留）
 const LESSONS_MAX = 40; // 记住最近多少次手动改分类
-const MAX_PER_RUN = 60; // 一次最多读这么多封，免得一口气把订阅额度用光
+const MAX_PER_RUN = 60; // 一次最多读这么多封，免得一口气把额度用光
 const BATCH_MAX = 6; // 一次请求里最多几封
 const BATCH_CHARS = 28000;
 const BODY_MAX = 12000; // 每封正文最多给 AI 这么多字
@@ -77,6 +77,7 @@ function status() {
     error: lastError,
     lastRun: load().lastRun || 0,
     ready: st.ready,
+    problem: st.problem,
     auto: settings().aiAuto !== false,
     days: windowDays(),
   };
@@ -334,7 +335,7 @@ async function askAndStore(preps, signal) {
     res = await ask(preps, signal);
   } catch (err) {
     // 带了 PDF / 图片的那封失败了：不带文件再试一次，至少把正文整理了
-    if (err.stopped || !preps.some((p) => p.blocks.length)) throw err;
+    if (err.stopped || err.fatal || !preps.some((p) => p.blocks.length)) throw err;
     const plain = [];
     for (const p of preps) plain.push(p.blocks.length ? await prepare(p.m, { withBlocks: false }) : p);
     preps = plain;
@@ -358,7 +359,7 @@ async function start() {
   if (run) return status();
   const st = ai.status();
   if (!st.ready) {
-    lastError = '没有找到 Claude Code。请先安装并在终端运行 claude 登录，或在“设置 → AI”里指定 claude.exe 的位置。';
+    lastError = st.problem;
     emitStatus();
     return status();
   }
@@ -421,8 +422,8 @@ async function start() {
         if (err.stopped) return;
         failures++;
         lastError = err.message;
-        // 没登录、额度用完这类错误，再试也一样；连着失败两次也停
-        if (/登录|额度|Claude Code/.test(err.message) || failures >= 2) fatal = err.message;
+        // 没登录、Key 无效、额度用完这类错误，再试也一样；连着失败两次也停
+        if (err.fatal || /登录|额度|Claude Code/.test(err.message) || failures >= 2) fatal = err.message;
       }
       me.done += batch.length;
       emitStatus();
@@ -467,7 +468,8 @@ const checkFollowUps = () => followup.check().then((changed) => changed && emitC
 async function one({ accountId, path: p, uid }) {
   const m = mail.loadFolder(accountId, p).messages.find((x) => x.uid === uid);
   if (!m) throw new Error('找不到这封邮件');
-  if (!ai.status().ready) throw new Error('没有找到 Claude Code。请先安装并在终端运行 claude 登录。');
+  const { ready, problem } = ai.status();
+  if (!ready) throw new Error(problem);
   const abort = new AbortController();
   const [it] = await askAndStore([await prepare(m)], abort.signal);
   if (!it) throw new Error('AI 没有返回结果，请再试一次');
@@ -543,6 +545,12 @@ module.exports = {
   list,
   decorate,
   status,
+  // AI 换了接法、填了 Key：上次的报错不算数了
+  aiChanged() {
+    lastError = '';
+    emitStatus();
+    autoSoon(1000);
+  },
   start,
   stop,
   autoSoon,

@@ -21,11 +21,13 @@ const triage = require('./triage-service');
 const followup = require('./followup-service');
 const outbox = require('./outbox');
 const updater = require('./update-service');
+const mac = require('./mac');
 
+const isMac = process.platform === 'darwin';
 const isDev = process.argv.includes('--dev');
 // 任务栏按这个 ID 归组并缓存图标。开发时跑的是 electron.exe（Electron 图标），
 // 用不同的 ID，免得 Windows 把安装版的任务栏图标记成 Electron 的
-app.setAppUserModelId(app.isPackaged ? APP_ID : APP_ID + '.dev');
+if (process.platform === 'win32') app.setAppUserModelId(app.isPackaged ? APP_ID : APP_ID + '.dev');
 
 let win = null;
 let tray = null;
@@ -41,6 +43,7 @@ if (!app.requestSingleInstanceLock()) {
 // Windows 按系统 DPI 从 ICO 读取窗口和托盘各自需要的尺寸。通知正文仍用 PNG。
 const iconPath = (ext = 'png') => path.join(__dirname, '..', '..', 'build', `icon.${ext}`);
 const windowIcon = iconPath(process.platform === 'win32' ? 'ico' : 'png');
+const noticeIcon = isMac ? undefined : iconPath(); // Mac 的通知自带应用图标
 
 function send(channel, payload) {
   if (win && !win.isDestroyed()) win.webContents.send(channel, payload);
@@ -70,7 +73,8 @@ function createWindow() {
     icon: windowIcon,
     backgroundColor: isDark() ? '#0d1d20' : '#f5f8f7',
     titleBarStyle: 'hidden',
-    titleBarOverlay: titleColors(isDark()),
+    // Mac 用系统自己的三个圆按钮，放到 54px 高的顶栏中间
+    ...(isMac ? { trafficLightPosition: { x: 18, y: 20 } } : { titleBarOverlay: titleColors(isDark()) }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -82,7 +86,8 @@ function createWindow() {
   if (st.maximized) win.maximize();
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
   win.once('ready-to-show', () => {
-    if (!process.argv.includes('--hidden')) win.show();
+    // 随系统启动时先不打开窗口（Mac 的登录项不能带参数，要问系统）
+    if (!process.argv.includes('--hidden') && !(isMac && app.getLoginItemSettings().wasOpenedAtLogin)) win.show();
   });
 
   // 邮件里的链接一律交给系统浏览器
@@ -110,7 +115,14 @@ function createWindow() {
   win.on('move', debounce(saveBounds, 500));
   win.on('close', (e) => {
     saveBounds();
-    if (!quitting && store.settings.get().closeToTray && tray) {
+    if (quitting) return;
+    // Mac 的习惯：关窗口不退出，应用留在程序坞里继续收信，点图标再打开
+    if (isMac) {
+      e.preventDefault();
+      if (!win.isFullScreen()) return win.hide();
+      win.once('leave-full-screen', () => win.hide()); // 全屏时直接隐藏会留下一块黑屏
+      win.setFullScreen(false);
+    } else if (store.settings.get().closeToTray && tray) {
       e.preventDefault();
       win.hide();
     }
@@ -136,6 +148,11 @@ function showWindow() {
   win.focus();
 }
 
+function openAnd(command) {
+  showWindow();
+  send('app:command', command);
+}
+
 function createTray() {
   if (process.platform === 'win32') {
     tray = new Tray(windowIcon);
@@ -149,7 +166,7 @@ function createTray() {
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: '打开驿站', click: showWindow },
-      { label: '写邮件', click: () => (showWindow(), send('app:command', 'compose')) },
+      { label: '写邮件', click: () => openAnd('compose') },
       { label: '立即收信', click: () => syncAll() },
       { type: 'separator' },
       { label: '退出', click: () => ((quitting = true), app.quit()) },
@@ -202,7 +219,7 @@ function notify({ accountId, path: p, newMessages }) {
   const n = new Notification({
     title: newMessages.length > 1 ? `${acc ? acc.email : ''} 收到 ${newMessages.length} 封新邮件` : first.from.name || first.from.address,
     body: newMessages.length > 1 ? newMessages.slice(0, 3).map((m) => `${m.from.name || m.from.address}：${m.subject}`).join('\n') : `${first.subject}\n${first.snippet || ''}`.trim(),
-    icon: iconPath(),
+    icon: noticeIcon,
     silent: false,
   });
   n.on('click', () => {
@@ -227,7 +244,7 @@ function remindDue() {
   const n = new Notification({
     title: list.length > 1 ? `${list.length} 件事快到期了` : `${when(list[0])}到期`,
     body: list.length > 1 ? list.slice(0, 3).map((m) => `${when(m)}：${m.ai.summary}`).join('\n') : list[0].ai.summary,
-    icon: iconPath(),
+    icon: noticeIcon,
   });
   n.on('click', () => {
     showWindow();
@@ -254,11 +271,12 @@ function registerIpc() {
     if (/^(https?|mailto):/i.test(url)) shell.openExternal(url);
   });
   handle('app:set-title-colors', (dark) => {
-    if (win) win.setTitleBarOverlay(titleColors(dark));
+    if (win && !isMac) win.setTitleBarOverlay(titleColors(dark));
   });
   // count：你不在时新来的邮件数（任务栏角标）；unread：总未读数（只放在托盘提示里）
   handle('app:set-badge', ({ count, unread = 0, dataUrl }) => {
     if (!win) return;
+    if (isMac) return void app.setBadgeCount(count); // 程序坞图标上的数字
     win.setOverlayIcon(count > 0 && dataUrl ? nativeImage.createFromDataURL(dataUrl) : null, count > 0 ? `${count} 封新邮件` : '');
     win.setTitle(count > 0 ? `${APP_NAME}（${count} 封新邮件）` : APP_NAME);
     if (tray) tray.setToolTip(unread > 0 ? `${APP_NAME} · ${unread} 封未读` : APP_NAME);
@@ -269,8 +287,9 @@ function registerIpc() {
   handle('settings:set', (patch) => {
     const next = store.settings.set(patch);
     if ('syncInterval' in patch) scheduleSync();
-    if ('aiEffort' in patch || 'claudePath' in patch) ai.reset();
-    if (patch.aiAuto === true || patch.aiFollowUp === true || 'aiDays' in patch || 'claudePath' in patch) triage.autoSoon(1000);
+    if ('aiEffort' in patch || 'aiModel' in patch) ai.reset();
+    if ('aiSource' in patch || 'claudePath' in patch) ai.sourceChanged();
+    if (patch.aiAuto === true || patch.aiFollowUp === true || 'aiDays' in patch) triage.autoSoon(1000);
     if (patch.aiAuto === false) triage.stop();
     if ('openAtLogin' in patch) app.setLoginItemSettings({ openAtLogin: !!patch.openAtLogin, args: ['--hidden'] });
     return next;
@@ -333,7 +352,8 @@ function registerIpc() {
   });
   handle('accounts:reorder', (ids) => store.accounts.reorder(ids));
 
-  handle('ai:status', () => ai.status());
+  handle('ai:status', () => ai.fullStatus());
+  handle('ai:set-key', (value) => ai.setKey(value));
   handle('ai:send', (payload) => ai.send(payload));
   handle('ai:interrupt', () => ai.interrupt());
   handle('ai:reset', () => ai.reset());
@@ -445,7 +465,7 @@ function registerIpc() {
 
 app.whenReady().then(() => {
   if (!app.requestSingleInstanceLock()) return;
-  Menu.setApplicationMenu(null);
+  Menu.setApplicationMenu(isMac ? mac.menu({ command: openAnd, sync: () => syncAll(), show: showWindow }) : null);
   if (app.isPackaged && !process.env.PORTABLE_EXECUTABLE_DIR && process.platform === 'win32') {
     const oldPath = path.join(path.dirname(process.execPath), 'Huiyou Mail.exe');
     require('./windows-shortcuts').removeStaleShortcuts(app.getPath('appData'), oldPath, APP_ID);
@@ -464,20 +484,21 @@ app.whenReady().then(() => {
       }
     },
   });
-  ai.init((channel, payload) => send(channel, payload));
+  ai.init((channel, payload) => send(channel, payload), triage.aiChanged);
   triage.init((channel, payload) => send(channel, payload));
   outbox.init((channel, payload) => {
     send(channel, payload);
     // 窗口收起来了也要让人知道没发出去
     if (payload.state === 'failed' && !(win && win.isVisible() && win.isFocused()) && Notification.isSupported()) {
-      const n = new Notification({ title: '邮件没有发出去', body: `${payload.subject || '（无主题）'}\n${payload.error || ''}`.trim(), icon: iconPath() });
+      const n = new Notification({ title: '邮件没有发出去', body: `${payload.subject || '（无主题）'}\n${payload.error || ''}`.trim(), icon: noticeIcon });
       n.on('click', showWindow);
       n.show();
     }
   });
   registerIpc();
   createWindow();
-  createTray();
+  if (isMac) app.on('activate', showWindow); // 点程序坞图标
+  else createTray();
   nativeTheme.on('updated', () => send('theme:system-changed', nativeTheme.shouldUseDarkColors));
   updater.init({
     send,

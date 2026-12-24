@@ -1,5 +1,5 @@
 // 设置大面板：左侧分类，右侧内容（通用 / 账户 / 存储 / 关于）
-import { h, escapeHtml, fmtSize } from './util.js';
+import { h, escapeHtml, fmtSize, bus, isMac } from './util.js';
 import { icon } from './icons.js';
 import { state, api, loadAccounts, accountColorIndex, refreshUnread, loadMessages } from './state.js';
 import { openModal, toast, switchEl, segmented, confirmDialog } from './ui.js';
@@ -82,8 +82,9 @@ function general(main) {
     save({ doneSound: v });
     if (v) playDone(); // 打开时先听一下
   })));
-  card2.appendChild(row('关闭窗口时留在托盘', '继续在后台收信；从托盘图标右键退出', switchEl(s.closeToTray, (v) => save({ closeToTray: v }))));
-  card2.appendChild(row('开机自动启动', '启动时最小化到托盘', switchEl(s.openAtLogin, (v) => save({ openAtLogin: v }))));
+  // Mac 上关窗口本来就不退出，应用留在程序坞里
+  if (!isMac) card2.appendChild(row('关闭窗口时留在托盘', '继续在后台收信；从托盘图标右键退出', switchEl(s.closeToTray, (v) => save({ closeToTray: v }))));
+  card2.appendChild(row('开机自动启动', isMac ? '登录 Mac 后在后台启动，点程序坞图标打开窗口' : '启动时最小化到托盘', switchEl(s.openAtLogin, (v) => save({ openAtLogin: v }))));
   main.appendChild(card2);
 
   const card3 = h('<div class="set-card"></div>');
@@ -96,7 +97,7 @@ function general(main) {
 }
 
 function accounts(main, refresh) {
-  main.appendChild(pageHead('ACCOUNTS', '邮箱账户', '密码和授权码用 Windows 系统加密保存在本机，不会上传到任何地方。'));
+  main.appendChild(pageHead('ACCOUNTS', '邮箱账户', `密码和授权码用${isMac ? '系统钥匙串' : ' Windows 系统'}加密保存在本机，不会上传到任何地方。`));
   const card = h('<div class="set-card"></div>');
   if (!state.accounts.length) card.appendChild(h('<div class="set-empty muted">还没有添加邮箱</div>'));
   const sortable = state.accounts.length > 1;
@@ -242,7 +243,7 @@ async function signin(main) {
 }
 
 async function ai(main, refresh) {
-  main.appendChild(pageHead('AI', '整理与问答', '由你电脑上的 Claude Code 驱动，使用你自己的 Claude 订阅额度，模型 Claude Opus 5.5。邮件内容只发给 Claude，用来整理邮件和回答你的问题。'));
+  main.appendChild(pageHead('AI', '整理与问答', '可以用你自己的 Claude 订阅（需要装 Claude Code），也可以填 API Key 直接连。邮件内容只发给 Claude，用来整理邮件和回答你的问题。'));
   const st = await api.ai.status();
 
   // 每日整理
@@ -253,7 +254,7 @@ async function ai(main, refresh) {
   );
   const days = h(`<select class="input">${[1, 2, 3, 5, 7, 14].map((n) => `<option value="${n}" ${n === (Number(state.settings.aiDays) || 3) ? 'selected' : ''}>最近 ${n} 天</option>`).join('')}</select>`);
   days.onchange = () => save({ aiDays: Number(days.value) });
-  daily.appendChild(row('整理范围', '“邮件总览”里显示多久以内收到的邮件；更早但还没办完的会一直留着。范围越大，第一次整理越久、用的订阅额度越多', days));
+  daily.appendChild(row('整理范围', '“邮件总览”里显示多久以内收到的邮件；更早但还没办完的会一直留着。范围越大，第一次整理越久、用的额度越多', days));
   daily.appendChild(row('连附件一起读', 'PDF、图片、Word、Excel、PowerPoint 和文本附件的内容也交给 AI 看（单个附件过大时会跳过）', switchEl(state.settings.aiAttachments !== false, (v) => save({ aiAttachments: v }))));
   daily.appendChild(row('盯着没回音的信', '你发出去、过了几天还没人回的信，AI 看一眼是不是真的在等答复，是的话放进“在等对方”并起草催问。已发送的这几封会交给 Claude，每封只看一次', switchEl(state.settings.aiFollowUp !== false, (v) => save({ aiFollowUp: v }))));
   const wait = h(`<select class="input">${[2, 3, 5, 7, 14].map((n) => `<option value="${n}" ${n === (Number(state.settings.aiFollowDays) || 3) ? 'selected' : ''}>${n} 天没回音</option>`).join('')}</select>`);
@@ -272,19 +273,40 @@ async function ai(main, refresh) {
 
   main.appendChild(h('<div class="set-section-title">Claude</div>'));
   const card = h('<div class="set-card"></div>');
-  const state1 = h(`<span class="oauth-badge"><span class="state-dot ${st.ready ? 'success' : 'warning'}"></span>${st.ready ? '已连接' : '没有找到'}</span>`);
-  card.appendChild(row('Claude Code', st.ready ? st.path : '请先安装 Claude Code，并在终端运行 claude 登录', state1));
-  const pathInput = h(`<input class="input" style="width:260px" placeholder="自动检测" spellcheck="false">`);
-  pathInput.value = state.settings.claudePath || '';
-  pathInput.onchange = async () => {
-    await save({ claudePath: pathInput.value.trim() });
+  // 换了接法、模型或 Key：重画这一页，让“问 AI”从头开始
+  const changed = () => {
+    bus.emit('ai-config');
     refresh();
   };
-  card.appendChild(row('claude.exe 位置', '自动检测不到时，填 claude.exe 的完整路径', pathInput));
   card.appendChild(
-    row('对话的思考深度', '和 AI 对话时用；越深越准，也更慢、更耗订阅额度。改了以后从下一次新对话开始生效', segmented([{ label: '快', value: 'low' }, { label: '标准', value: 'medium' }, { label: '深入', value: 'high' }], state.settings.aiEffort || 'medium', (v) => save({ aiEffort: v })))
+    row('连接方式', st.source === 'api' ? '直接连 Claude API，不需要 Claude Code，按用量计入你的 API 账户' : '用这台电脑上的 Claude Code，使用你自己的 Claude 订阅额度', segmented([{ label: 'Claude 订阅', value: 'code' }, { label: 'API Key', value: 'api' }], st.source, async (v) => {
+      await save({ aiSource: v });
+      changed();
+    }))
   );
-  card.appendChild(row('自动翻译外语邮件', '打开英语、意大利语等外语邮件时，自动翻译成中文（会用到订阅额度）；关闭时只在正文上方提示', switchEl(!!state.settings.autoTranslate, (v) => save({ autoTranslate: v }))));
+  if (st.source === 'api') card.appendChild(keyRow(st, changed));
+  else {
+    const exe = isMac ? 'claude' : 'claude.exe';
+    const badge = h(`<span class="oauth-badge"><span class="state-dot ${st.ready ? 'success' : 'warning'}"></span>${st.ready ? '已连接' : '没有找到'}</span>`);
+    card.appendChild(row('Claude Code', st.ready ? st.path : '请先安装 Claude Code，并在终端运行 claude 登录；或者改用 API Key', badge));
+    const pathInput = h(`<input class="input" style="width:260px" placeholder="自动检测" spellcheck="false">`);
+    pathInput.value = state.settings.claudePath || '';
+    pathInput.onchange = async () => {
+      await save({ claudePath: pathInput.value.trim() });
+      changed();
+    };
+    card.appendChild(row(`${exe} 位置`, `自动检测不到时，填 ${exe} 的完整路径`, pathInput));
+  }
+  const modelSel = h(`<select class="input">${st.models.map((m) => `<option value="${m.id}" ${m.id === st.model ? 'selected' : ''}>${m.name}</option>`).join('')}</select>`);
+  modelSel.onchange = async () => {
+    await save({ aiModel: modelSel.value });
+    bus.emit('ai-config');
+  };
+  card.appendChild(row('模型', '整理、问答和翻译都用它', modelSel));
+  card.appendChild(
+    row('对话的思考深度', '和 AI 对话时用；越深越准，也更慢、更耗额度。改了以后从下一次新对话开始生效', segmented([{ label: '快', value: 'low' }, { label: '标准', value: 'medium' }, { label: '深入', value: 'high' }], state.settings.aiEffort || 'medium', (v) => save({ aiEffort: v })))
+  );
+  card.appendChild(row('自动翻译外语邮件', '打开英语、意大利语等外语邮件时，自动翻译成中文（会用到额度）；关闭时只在正文上方提示', switchEl(!!state.settings.autoTranslate, (v) => save({ autoTranslate: v }))));
   main.appendChild(card);
 
   main.appendChild(h('<div class="set-section-title">黑名单</div>'));
@@ -302,6 +324,34 @@ async function ai(main, refresh) {
   }
   main.appendChild(card2);
   main.appendChild(h('<div class="set-desc muted">被拉黑的发件人发来的新邮件，收信时会自动移到“已删除”。</div>'));
+}
+
+// API Key：先验证再保存；保存后只显示结尾几位
+function keyRow(st, changed) {
+  const form = h(`<form class="key-form"><input class="input" type="password" autocomplete="off" spellcheck="false" placeholder="${st.hasKey ? '换一个 Key' : 'sk-ant-…'}"><button class="btn btn-sm btn-primary">保存</button></form>`);
+  const el = row('API Key', st.keyTail ? `已保存（结尾 ${st.keyTail}），加密存在这台电脑上` : st.hasKey ? '保存过的 Key 读不出来，请重新填写' : '费用按用量计入你的 API 账户', form);
+  const desc = el.querySelector('.set-desc');
+  const input = form.querySelector('input');
+  const submit = async (value) => {
+    form.querySelectorAll('button').forEach((b) => (b.disabled = true));
+    if (value) desc.textContent = '正在验证…';
+    try {
+      await api.ai.setKey(value);
+      toast(value ? 'API Key 可用，已保存' : '已清除 API Key', 'success');
+      changed();
+    } catch (err) {
+      desc.textContent = err.message;
+      form.querySelectorAll('button').forEach((b) => (b.disabled = false));
+    }
+  };
+  form.onsubmit = (e) => {
+    e.preventDefault();
+    if (input.value.trim()) submit(input.value);
+  };
+  const extra = h(st.hasKey ? '<button class="btn btn-sm" type="button">清除</button>' : '<button class="btn btn-ghost btn-sm" type="button">获取</button>');
+  extra.onclick = () => (st.hasKey ? submit('') : api.app.openExternal('https://platform.claude.com/settings/keys'));
+  form.appendChild(extra);
+  return el;
 }
 
 async function storage(main, refresh) {

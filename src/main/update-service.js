@@ -1,7 +1,9 @@
 // 自动更新：安装版用 electron-updater 从 GitHub Releases 后台下载，退出时静默安装；
 // 便携版无法自我替换，只检查新版本并提示去下载页。
+// Mac 版没有苹果开发者签名，electron-updater 用不了，走 mac-update.js；它也换不了时，同样提示去下载页。
 const { app, net } = require('electron');
 const settings = require('./store').settings;
+const mac = require('./mac-update');
 
 const REPO = 'Liyucheng1997/huiyou-mail';
 const FIRST_CHECK_DELAY = 15 * 1000;
@@ -14,7 +16,9 @@ let status = { state: 'idle' };
 let manual = false; // 本次检查是用户手动发起的：要把“已是最新”和错误也告诉界面
 let checking = null;
 let timer = null;
+let reopen = false; // Mac：退出时换上新版后要不要重新打开
 
+const isMac = process.platform === 'darwin';
 const isPortable = () => !!process.env.PORTABLE_EXECUTABLE_DIR;
 
 function setStatus(next) {
@@ -52,14 +56,21 @@ function newer(a, b) {
   return false;
 }
 
-async function checkPortable() {
+async function checkRelease() {
   setStatus({ state: 'checking' });
   try {
-    const res = await net.fetch(`https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
+    const res = await net.fetch(isMac && process.env.HUIYOU_UPDATE_URL ? `${process.env.HUIYOU_UPDATE_URL}/latest.json` : `https://api.github.com/repos/${REPO}/releases/latest`, { headers: { Accept: 'application/vnd.github+json' } });
     if (!res.ok) throw new Error(`GitHub 返回 ${res.status}`);
     const rel = await res.json();
     const version = String(rel.tag_name || '').replace(/^v/, '');
-    if (version && newer(version, app.getVersion())) setStatus({ state: 'available', version, url: rel.html_url, notes: String(rel.body || '').trim() });
+    // Mac 安装包比 Windows 的晚十来分钟传上去，还没有就先不提示
+    const dmg = (rel.assets || []).find((a) => /\.dmg$/i.test(a.name));
+    const found = version && (!isMac || dmg) && newer(version, app.getVersion());
+    if (found && isMac && dmg.digest && mac.supported()) {
+      setStatus({ state: 'downloading', version, percent: 0 });
+      await mac.prepare(dmg, version, (percent) => setStatus({ ...status, percent }));
+      setStatus({ state: 'downloaded', version, notes: String(rel.body || '').trim() });
+    } else if (found) setStatus({ state: 'available', version, url: rel.html_url, notes: String(rel.body || '').trim() });
     else setStatus({ state: 'none' });
   } catch (err) {
     setStatus({ state: 'error', message: err.message });
@@ -85,7 +96,7 @@ async function check(isManual = false) {
   const run = () => getUpdater().checkForUpdates().then((r) => {
     if (r && r.downloadPromise) r.downloadPromise.catch(() => {});
   }, () => {});
-  checking = (isPortable() ? checkPortable() : run()).finally(() => {
+  checking = (isMac || isPortable() ? checkRelease() : run()).finally(() => {
     checking = null;
   });
   return checking;
@@ -93,6 +104,11 @@ async function check(isManual = false) {
 
 function install() {
   if (status.state !== 'downloaded') return false;
+  if (isMac) {
+    reopen = true;
+    app.quit(); // 正常退出（会先把排队的信发完），换新版在 will-quit 里
+    return true;
+  }
   // 静默安装（沿用原安装位置），装完自动重新打开。先等排队中的信发完
   Promise.resolve(beforeInstall()).finally(() => setImmediate(() => getUpdater().quitAndInstall(true, true)));
   return true;
@@ -101,6 +117,7 @@ function install() {
 function init(opts) {
   send = opts.send;
   beforeInstall = opts.beforeInstall;
+  if (isMac) app.on('will-quit', () => mac.swapOnQuit(reopen));
   if (!app.isPackaged || timer) return;
   const auto = () => settings.get().autoUpdate && check(false);
   setTimeout(auto, FIRST_CHECK_DELAY);

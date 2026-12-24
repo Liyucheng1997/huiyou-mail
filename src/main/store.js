@@ -34,6 +34,8 @@ const DEFAULT_SETTINGS = {
   density: 'comfortable', // comfortable | compact
   markReadOnOpen: true,
   oauthClients: {},
+  aiSource: '', // code（Claude 订阅）| api（API Key）；空 = 按系统：Mac 用 api，Windows 用 code
+  aiModel: '', // 空 = 默认的 Opus
   aiEffort: 'medium', // low | medium | high
   autoTranslate: false, // 打开外语邮件时自动翻译成中文
   aiAuto: true, // 有新邮件时自动让 AI 读一遍、分类、写摘要

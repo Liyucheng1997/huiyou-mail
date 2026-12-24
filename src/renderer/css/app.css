@@ -51,6 +51,11 @@
 .tb-round:hover { box-shadow: var(--shadow-lift); color: var(--text); }
 .tb-round:active { transform: scale(0.94); }
 
+/* Mac：关闭 / 最小化 / 缩放按钮在左上角，右上角没有按钮。品牌区右边仍和侧栏对齐 */
+:root[data-os='mac'] .titlebar { padding: 0 16px 0 88px; }
+:root[data-os='mac'] .brand { width: 144px; }
+:root[data-os='mac'] .brand .logo-mark { display: none; }
+
 /* ---------- 主体三栏 ---------- */
 .shell { flex: 1; min-height: 0; display: flex; gap: 12px; padding: 4px 12px 0 0; }
 .pane { background: var(--panel); border-radius: var(--r-lg); box-shadow: var(--shadow-card); min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
@@ -425,6 +430,10 @@
 .prov-ico.small { font-size: 11px; letter-spacing: -0.02em; }
 .modal-footer .form-error { flex: 1; min-width: 0; margin-right: 8px; font-size: 12.5px; align-items: flex-start; }
 .modal-footer .form-error .state-dot { margin-top: 6px; }
+
+/* ---------- 设置里的 API Key ---------- */
+.key-form { display: flex; align-items: center; gap: 8px; }
+.key-form .input { width: 210px; }
 
 /* ---------- 浏览器登录（OAuth） ---------- */
 .oauth-box { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border-radius: 14px; background: var(--panel-2); }

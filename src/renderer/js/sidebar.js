@@ -1,5 +1,5 @@
 // 侧栏：写邮件、邮件总览（AI 整理）、全部收件箱 / 未读 / 星标，下面是每个邮箱（点开才显示它的文件夹）
-import { $, h, escapeHtml, bus, relTime } from './util.js';
+import { $, h, escapeHtml, bus, relTime, keyLabel } from './util.js';
 import { icon, folderIcon } from './icons.js';
 import { state, api, setView, sameView, accountColorIndex, loadFolders, aiGroups, inboxOf, markAllRead } from './state.js';
 import { showMenu, toast, promptDialog, confirmDialog } from './ui.js';
@@ -34,7 +34,7 @@ function render() {
   const box = h('<div class="sidebar-scroll"></div>');
   root.appendChild(box);
 
-  const compose = h(`<button class="btn btn-primary side-compose" title="写邮件 (Ctrl+N)">${icon('pen', 16)}写邮件</button>`);
+  const compose = h(`<button class="btn btn-primary side-compose" title="写邮件 (${keyLabel('Ctrl+N')})">${icon('pen', 16)}写邮件</button>`);
   compose.onclick = () => openCompose({ mode: 'new' });
   box.appendChild(compose);
 

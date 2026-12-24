@@ -1,0 +1,112 @@
+# Mac 安装包：只能在 macOS 上打。
+#   发布 Release 时自动打包、试运行，通过后把 dmg 补传到那个 Release
+#   推送到 mac/** 分支或手动运行时只打包、试运行，dmg 在运行记录的 Artifacts 里
+name: Mac
+on:
+  release:
+    types: [published]
+  push:
+    branches: ['mac/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test # 源码 + 假邮箱 + 假的 Claude API
+      - run: npm run dist:mac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yizhan-mac
+          path: dist/*.dmg
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-source
+          path: smoke/
+
+  # 从 dmg 里装出来真正跑一遍，Apple 芯片和 Intel 各一次
+  smoke:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: yizhan-mac
+          path: dmg
+      - name: 安装
+        run: |
+          hdiutil attach dmg/*.dmg -mountpoint /tmp/yizhan-dmg -nobrowse
+          ls -la /tmp/yizhan-dmg
+          cp -R "/tmp/yizhan-dmg/驿站 Yizhan.app" /Applications/
+          hdiutil detach /tmp/yizhan-dmg
+          codesign --verify --deep --strict --verbose=2 "/Applications/驿站 Yizhan.app"
+          lipo -archs "/Applications/驿站 Yizhan.app/Contents/MacOS/驿站 Yizhan"
+          plutil -p "/Applications/驿站 Yizhan.app/Contents/Info.plist" | grep -E 'Version|AppNap'
+      - name: 试运行
+        run: node tests/smoke.mjs "/Applications/驿站 Yizhan.app"
+      - name: 应用内更新
+        run: node tests/update-mac.mjs "/Applications/驿站 Yizhan.app"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-${{ matrix.os }}
+          path: smoke/
+
+  # 同一套代码的 Windows 版也跑一遍，免得改 Mac 时弄坏它
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run pack
+      - run: node tests/smoke.mjs "dist/win-unpacked/驿站 Yizhan.exe"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-windows
+          path: smoke/
+
+  attach:
+    if: github.event_name == 'release'
+    needs: [build, smoke]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: yizhan-mac
+          path: dmg
+      - run: gh release upload "$TAG" dmg/*.dmg --clobber
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}

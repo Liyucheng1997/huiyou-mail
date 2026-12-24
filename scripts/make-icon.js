@@ -14,6 +14,12 @@ app.whenReady().then(async () => {
   fs.mkdirSync(out, { recursive: true });
   const sizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256, 512];
   const pngs = {};
+  // Mac 图标：1024 见方，四周留白（苹果的图标都这样，铺满的话在程序坞里会比别人大一圈）
+  win.setSize(1024, 1024);
+  await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(`<html><body style="margin:0;padding:92px;background:transparent">${svg(840)}</body></html>`));
+  await new Promise((r) => setTimeout(r, 300));
+  const big = await win.webContents.capturePage({ x: 0, y: 0, width: 1024, height: 1024 });
+  fs.writeFileSync(path.join(out, 'icon-mac.png'), big.resize({ width: 1024, height: 1024, quality: 'best' }).toPNG());
   for (const s of sizes) {
     const html = `<html><body style="margin:0;background:transparent">${svg(s)}</body></html>`;
     await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html));

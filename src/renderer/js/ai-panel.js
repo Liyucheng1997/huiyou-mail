@@ -1,6 +1,6 @@
 // AI 助手面板：停靠在阅读区右侧。对话流式显示；删除 / 拉黑等操作在这里出确认卡片；
 // 回答里的 mail://mN 链接点一下就打开对应邮件；AI 起草的邮件直接打开写信窗口。
-import { $, h, escapeHtml, bus } from './util.js';
+import { $, h, escapeHtml, bus, keyLabel } from './util.js';
 import { icon } from './icons.js';
 import { state, api, setView, select, selectedMessages, viewTitle } from './state.js';
 import { toast } from './ui.js';
@@ -59,9 +59,9 @@ export function initAi() {
   root.innerHTML = `
     <div class="ai-head">
       <span class="ai-mark">${icon('sparkle', 16)}</span>
-      <div class="ai-head-text"><div class="ai-title">问 AI</div><div class="ai-sub">Claude Opus 5.5 · 使用你的 Claude 订阅</div></div>
+      <div class="ai-head-text"><div class="ai-title">问 AI</div><div class="ai-sub"></div></div>
       <button class="tb-round sm" data-a="new" title="新对话">${icon('plus', 16)}</button>
-      <button class="tb-round sm" data-a="close" title="关闭 (Ctrl+J)">${icon('close', 14)}</button>
+      <button class="tb-round sm" data-a="close" title="关闭 (${keyLabel('Ctrl+J')})">${icon('close', 14)}</button>
     </div>
     <div class="ai-body"></div>
     <div class="ai-foot">
@@ -90,6 +90,7 @@ export function initAi() {
   api.ai.onDraft((d) =>
     openCompose({ mode: d.mode, source: d.source, accountId: d.accountId, prefill: { to: d.to, cc: d.cc, subject: d.subject, body: d.body } })
   );
+  bus.on('ai-config', restart); // 设置里换了接法、模型或 Key：原来的对话接不上了
   renderEmpty();
 }
 
@@ -100,13 +101,15 @@ function autosize() {
 }
 
 async function renderEmpty() {
-  body.innerHTML = '';
   const st = await api.ai.status().catch(() => ({ ready: false }));
+  if (busy) return; // 等状态的工夫，用户已经问上了
+  body.innerHTML = '';
+  root.querySelector('.ai-sub').textContent = st.modelName ? `${st.modelName} · ${st.source === 'api' ? '使用你的 API Key' : '使用你的 Claude 订阅'}` : '';
   const empty = h(`<div class="ai-empty">
     <div class="ai-empty-mark">${icon('sparkle', 26)}</div>
     <div class="ai-empty-title">有什么可以帮你？</div>
     <div class="ai-empty-sub">我可以读你的邮件、总结要点、清理广告、拉黑发件人，或者帮你起草回复。</div>
-    ${st.ready ? '' : `<div class="ai-warn"><span class="state-dot warning"></span><span>没有找到 Claude Code。请先安装 Claude Code，并在终端运行 <code>claude</code> 登录。</span></div>`}
+    ${st.ready ? '' : `<div class="ai-warn"><span class="state-dot warning"></span><span>${escapeHtml(st.problem || '')}</span></div>`}
     <div class="ai-suggest"></div>
   </div>`);
   const box = empty.querySelector('.ai-suggest');
@@ -122,13 +125,18 @@ async function renderEmpty() {
 }
 
 async function newChat() {
+  await restart();
+  input.focus();
+}
+
+// 清空对话，从头开始
+async function restart() {
   if (busy) await api.ai.interrupt().catch(() => {});
   await api.ai.reset().catch(() => {});
   setBusy(false);
   tools.clear();
   cur = null;
-  renderEmpty();
-  input.focus();
+  return renderEmpty();
 }
 
 function setBusy(b) {

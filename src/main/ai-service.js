@@ -1,4 +1,6 @@
-// AI 助手：用 Claude Agent SDK 驱动本机已登录的 Claude Code（走用户自己的订阅额度），模型 Opus 5.5。
+// AI 助手。两种接法，在设置里选（settings.aiSource）：
+//   code  用 Claude Agent SDK 驱动本机已登录的 Claude Code，走用户自己的订阅额度
+//   api   用自己的 API Key 直接连 Claude API（见 ai-api.js），电脑上不用装 Claude Code。Mac 版默认用这个
 // 只给它邮件相关的工具（进程内 MCP 服务器），不给文件 / 命令行等内置工具。
 // 删除、归档、移动、标垃圾、拉黑这些操作必须在界面上确认后才执行；写信只打开草稿，由用户自己发送。
 const { app } = require('electron');
@@ -6,49 +8,114 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { execFileSync } = require('child_process');
+const { execFile, execFileSync } = require('child_process');
 const store = require('./store');
 const mail = require('./mail-service');
+const api = require('./ai-api');
 const { htmlToText } = require('./mail-text');
 
-const MODEL = 'claude-opus-5-5';
+const MODELS = [
+  { id: 'claude-opus-5-6', name: 'Claude Opus 5.6' },
+  { id: 'claude-sonnet-5-6', name: 'Claude Sonnet 5.6' },
+  { id: 'claude-haiku-5-5', name: 'Claude Haiku 5.5' },
+];
+const MAX_ROUNDS = 40; // 直连 API 时，一次提问里最多来回这么多轮工具调用，免得失控烧钱
 const SERVER = 'mail';
 const T = (name) => `mcp__${SERVER}__${name}`;
 
 let emit = () => {};
 let sdk = null; // 动态 import 的 ESM 模块
-let z = null;
+
+// ---------- 选哪种接法、哪个模型 ----------
+const isWin = process.platform === 'win32';
+function source() {
+  const v = store.settings.get().aiSource;
+  return v === 'api' || v === 'code' ? v : process.platform === 'darwin' ? 'api' : 'code';
+}
+// 以前选过的旧版本自动换成同系列的新版
+function currentModel() {
+  const saved = String(store.settings.get().aiModel || '');
+  const family = saved.split('-')[1];
+  return MODELS.find((m) => m.id === saved) || MODELS.find((m) => m.id.split('-')[1] === family) || MODELS[0];
+}
+const model = () => currentModel().id;
 
 // ---------- 找到本机的 Claude Code ----------
-function candidates() {
-  const home = os.homedir();
-  const list = [
-    store.settings.get().claudePath,
-    process.env.CLAUDE_CODE_PATH,
-    path.join(home, '.local', 'bin', process.platform === 'win32' ? 'claude.exe' : 'claude'),
-    path.join(home, '.claude', 'local', process.platform === 'win32' ? 'claude.exe' : 'claude'),
-  ];
+let shellPaths = []; // Mac：登录 shell 里找到的 claude
+function usable(p) {
+  if (!p || (isWin && !/\.exe$/i.test(p))) return false; // npm 的 .cmd 包装没法直接启动
   try {
-    const out = execFileSync(process.platform === 'win32' ? 'where.exe' : 'which', ['claude'], { encoding: 'utf8', timeout: 3000, windowsHide: true });
-    list.push(...out.split(/\r?\n/).map((s) => s.trim()));
-  } catch {}
-  return list.filter(Boolean);
+    return fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
 }
 
 function findClaude() {
-  for (const p of candidates()) {
-    if (process.platform === 'win32' && !/\.exe$/i.test(p)) continue; // npm 的 .cmd 包装没法直接启动
-    try {
-      if (fs.statSync(p).isFile()) return p;
-    } catch {}
+  const home = os.homedir();
+  const exe = isWin ? 'claude.exe' : 'claude';
+  const list = [
+    store.settings.get().claudePath,
+    process.env.CLAUDE_CODE_PATH,
+    path.join(home, '.local', 'bin', exe),
+    path.join(home, '.claude', 'local', exe),
+    ...(isWin ? [] : ['/opt/homebrew/bin/claude', '/usr/local/bin/claude', ...shellPaths]),
+  ];
+  const hit = list.find(usable);
+  if (hit || !isWin) return hit || null;
+  try {
+    const out = execFileSync('where.exe', ['claude'], { encoding: 'utf8', timeout: 3000, windowsHide: true });
+    return out.split(/\r?\n/).map((l) => l.trim()).find(usable) || null;
+  } catch {
+    return null;
   }
-  return null;
 }
 
-function status() {
-  const exe = findClaude();
-  return { ready: !!exe, path: exe, model: MODEL, effort: store.settings.get().aiEffort || 'medium', busy: !!(session && session.busy) };
+// 从访达打开的应用拿不到终端里的 PATH（nvm 等装的位置），启动时在后台问一下登录 shell
+function probeShell() {
+  if (isWin || source() !== 'code' || findClaude()) return;
+  execFile(process.env.SHELL || '/bin/zsh', ['-lic', 'command -v claude'], { timeout: 8000 }, (_err, out) => {
+    shellPaths = String(out || '').split('\n').map((l) => l.trim()).filter((l) => l.startsWith('/'));
+    if (findClaude()) changed();
+  });
 }
+
+const NO_CLAUDE = '没有找到 Claude Code。请先安装 Claude Code 并在终端运行 claude 登录，或在“设置 → AI”里改用 API Key。';
+const NO_KEY = '还没有填写 API Key，到“设置 → AI”里填上就能用。';
+
+function status() {
+  const src = source();
+  const exe = src === 'code' ? findClaude() : null;
+  const ready = src === 'api' ? api.hasKey() : !!exe;
+  const { id, name } = currentModel();
+  return {
+    source: src,
+    ready,
+    problem: ready ? '' : src === 'api' ? NO_KEY : NO_CLAUDE,
+    path: exe,
+    model: id,
+    modelName: name,
+    models: MODELS,
+    hasKey: api.hasKey(),
+    effort: store.settings.get().aiEffort || 'medium',
+    busy: !!(session && session.busy),
+  };
+}
+// 设置页用：多带上 Key 的结尾几位
+async function fullStatus() {
+  if (source() === 'api') await api.loadKey();
+  return { ...status(), keyTail: api.tail() };
+}
+async function setKey(value) {
+  await api.setKey(value);
+  reset();
+  changed();
+  return fullStatus();
+}
+
+// 能不能用、用哪种接法变了，告诉关心的模块
+let onChanged = () => {};
+const changed = () => onChanged();
 
 // ---------- 邮件编号：给模型的短 id ----------
 const ids = new Map(); // key -> id
@@ -132,8 +199,11 @@ function groupIds(list) {
 }
 
 // ---------- 工具 ----------
+// 每个工具：名字、说明、参数（zod）、做什么。两种接法共用
+const tool = (name, description, shape, run) => ({ name, description, shape, run });
+
 function buildTools() {
-  const { tool } = sdk;
+  const { z } = require('zod');
   const idList = z.array(z.string()).min(1).max(500).describe('邮件 id 列表（来自 list_messages / search_server 返回的 id，如 "m12"）');
 
   return [
@@ -426,7 +496,14 @@ function makeQueue() {
 
 async function loadSdk() {
   if (!sdk) sdk = await import('@anthropic-ai/claude-agent-sdk');
-  if (!z) z = require('zod').z;
+}
+
+// 工具能不能执行：返回空字符串表示可以，否则是告诉模型的原因
+async function refuse(name, input, signal) {
+  if (SAFE.includes(name)) return '';
+  if (!CONFIRM[name]) return '这个工具不可用';
+  if (await askApproval(name, input, signal)) return '';
+  return '用户在界面上拒绝了这个操作。不要重试，问用户想怎么处理。';
 }
 
 async function askApproval(name, input, signal) {
@@ -463,7 +540,7 @@ function answerApproval(requestId, ok) {
 // 启动 Claude Code 的公共参数：本机的 claude.exe、订阅登录、隔离的工作目录
 function runtime() {
   const exe = findClaude();
-  if (!exe && app.isPackaged) throw new Error('没有找到 Claude Code。请先安装 Claude Code 并在终端里运行 claude 登录，或在“设置 → AI”里指定 claude.exe 的位置。');
+  if (!exe && app.isPackaged) throw Object.assign(new Error(NO_CLAUDE), { fatal: true });
   const cwd = path.join(app.getPath('userData'), 'ai');
   fs.mkdirSync(cwd, { recursive: true });
   const env = { ...process.env, CLAUDE_AGENT_SDK_CLIENT_APP: `huiyou-mail/${app.getVersion()}` };
@@ -471,20 +548,22 @@ function runtime() {
   delete env.ANTHROPIC_API_KEY;
   delete env.ANTHROPIC_AUTH_TOKEN;
   delete env.ELECTRON_RUN_AS_NODE;
+  // npm 装的 claude 是个脚本，要能找到 node：通常和它在同一个目录，或在 Homebrew 目录里
+  if (!isWin && exe) env.PATH = [path.dirname(exe), '/opt/homebrew/bin', '/usr/local/bin', env.PATH || '/usr/bin:/bin'].join(':');
   return { exe, cwd, env };
 }
 
-async function startSession() {
+async function startCodeSession() {
   await loadSdk();
   const { exe, cwd, env } = runtime();
   const queue = makeQueue();
   const abort = new AbortController();
 
-  const server = sdk.createSdkMcpServer({ name: SERVER, version: '1.0.0', tools: buildTools(), alwaysLoad: true });
+  const server = sdk.createSdkMcpServer({ name: SERVER, version: '1.0.0', tools: buildTools().map((t) => sdk.tool(t.name, t.description, t.shape, t.run)), alwaysLoad: true });
   const q = sdk.query({
     prompt: queue,
     options: {
-      model: MODEL,
+      model: model(),
       effort: store.settings.get().aiEffort || 'medium',
       systemPrompt: SYSTEM_PROMPT,
       tools: [], // 不给任何内置工具（文件、命令行、网页）
@@ -493,11 +572,8 @@ async function startSession() {
       settingSources: [], // 不读用户的 CLAUDE.md、hooks、插件
       permissionMode: 'default',
       canUseTool: async (toolName, input, { signal }) => {
-        const name = toolName.startsWith(T('')) ? toolName.slice(T('').length) : '';
-        if (SAFE.includes(name)) return { behavior: 'allow', updatedInput: input };
-        if (!CONFIRM[name]) return { behavior: 'deny', message: '这个工具不可用' };
-        const ok = await askApproval(name, input, signal);
-        return ok ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: '用户在界面上拒绝了这个操作。不要重试，问用户想怎么处理。' };
+        const why = await refuse(toolName.startsWith(T('')) ? toolName.slice(T('').length) : '', input, signal);
+        return why ? { behavior: 'deny', message: why } : { behavior: 'allow', updatedInput: input };
       },
       includePartialMessages: true,
       persistSession: false,
@@ -510,12 +586,116 @@ async function startSession() {
       },
     },
   });
-  const s = { q, queue, abort, busy: false, exe };
+  const s = {
+    q,
+    abort,
+    busy: false,
+    send: (content) => queue.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, origin: { kind: 'human' } }),
+    interrupt: () => q.interrupt(),
+    close() {
+      queue.close();
+      abort.abort();
+      q.close();
+    },
+  };
   session = s;
   consume(s);
   return s;
 }
 
+// 直连 API：对话留在内存里（只往后追加，思考内容原样带回），每次把整段发过去
+function startApiSession() {
+  const { z } = require('zod');
+  const defs = new Map(buildTools().map((t) => [t.name, { ...t, schema: z.object(t.shape) }]));
+  const tools = [...defs.values()].map((t) => {
+    const { $schema, ...input_schema } = z.toJSONSchema(t.schema, { io: 'input' });
+    return { name: t.name, description: t.description, input_schema };
+  });
+  const use = { model: model(), effort: store.settings.get().aiEffort || 'medium' };
+  const messages = [];
+  let abort = null;
+  let stopped = false; // 上一条回答被用户停掉了
+  const tell = (e) => session === s && emit('ai:event', e);
+
+  async function runTool(b, signal) {
+    const t = defs.get(b.name);
+    if (!t) return fail('这个工具不可用');
+    const input = t.schema.safeParse(b.input);
+    if (!input.success) return fail(`参数不对：${z.prettifyError(input.error)}`);
+    try {
+      const why = signal.aborted ? '用户已停止，没有执行' : await refuse(b.name, input.data, signal);
+      return why ? fail(why) : await t.run(input.data);
+    } catch (err) {
+      return fail(err.message);
+    }
+  }
+
+  function onEvent(e) {
+    if (e.type === 'content_block_start' && e.content_block.type === 'text') tell({ type: 'text_start' });
+    if (e.type === 'content_block_delta' && e.delta.type === 'text_delta') tell({ type: 'text', delta: e.delta.text });
+  }
+
+  async function turn(content) {
+    const { signal } = (abort = new AbortController());
+    const start = messages.length;
+    messages.push({ role: 'user', content: stopped ? `（你的上一条回答被用户中途停止了）\n${content}` : content });
+    stopped = false;
+    for (let round = 0; round < MAX_ROUNDS; round++) {
+      let msg;
+      try {
+        msg = await api.request({ ...use, system: SYSTEM_PROMPT, messages, tools, signal, onEvent });
+      } catch (err) {
+        if (!err.stopped && messages.length === start + 1) messages.pop(); // 没问成，重试时不要重复
+        throw err;
+      }
+      if (!['end_turn', 'tool_use'].includes(msg.stop_reason)) {
+        messages.length = start; // 没说完的回答不能留在对话里
+        if (msg.stop_reason === 'refusal') throw new Error('Claude 没有回答这个问题（被安全规则拦下了），换个说法试试。');
+        throw new Error(msg.stop_reason === 'max_tokens' ? '回答太长，被截断了。可以让它少处理一些，或分几次来。' : '回答中断了，请再试一次。');
+      }
+      const reply = api.forHistory(msg.content);
+      if (reply.length) messages.push({ role: 'assistant', content: reply });
+      const calls = msg.stop_reason === 'tool_use' ? reply.filter((b) => b.type === 'tool_use') : [];
+      if (!calls.length) return;
+      const results = [];
+      for (const b of calls) {
+        tell({ type: 'tool', id: b.id, name: b.name, input: b.input });
+        const r = await runTool(b, signal);
+        tell({ type: 'tool_done', id: b.id, error: !!r.isError });
+        results.push({ type: 'tool_result', tool_use_id: b.id, content: r.content, is_error: !!r.isError });
+      }
+      messages.push({ role: 'user', content: results });
+      if (signal.aborted) throw Object.assign(new Error('已停止'), { stopped: true });
+    }
+    throw new Error('这件事步骤太多，先停在这里。可以说“继续”接着做。');
+  }
+
+  const s = {
+    busy: false,
+    send(content) {
+      turn(content)
+        .then(
+          () => null,
+          (err) => {
+            stopped = !!err.stopped;
+            return err.stopped ? null : err.message;
+          }
+        )
+        .then((error) => {
+          s.busy = false;
+          tell({ type: 'done', error });
+        });
+    },
+    interrupt: () => abort && abort.abort(),
+    close: () => abort && abort.abort(),
+  };
+  session = s;
+  return s;
+}
+
+const startSession = () => (source() === 'api' ? startApiSession() : startCodeSession());
+
+const errorText = (err) => (err && 'fatal' in err ? err.message : friendlyAiError(err && err.message));
 function friendlyAiError(msg) {
   const m = String(msg || '');
   if (/authentication|not logged in|login|401|oauth/i.test(m)) return 'Claude Code 没有登录或登录已过期：请在终端运行 claude，按提示登录后再试。';
@@ -590,14 +770,14 @@ async function send({ text: userText, context }) {
   }
   ctx += '）';
   s.busy = true;
-  s.queue.push({ type: 'user', message: { role: 'user', content: `${ctx}\n\n${userText}` }, parent_tool_use_id: null, origin: { kind: 'human' } });
+  s.send(`${ctx}\n\n${userText}`);
 }
 
 async function interrupt() {
   if (!session) return;
   for (const fn of approvals.values()) fn(false);
   try {
-    await session.q.interrupt();
+    await session.interrupt();
   } catch {}
 }
 
@@ -606,10 +786,8 @@ function reset() {
   session = null;
   for (const fn of approvals.values()) fn(false);
   if (s) {
-    s.queue.close();
-    s.abort.abort();
     try {
-      s.q.close();
+      s.close();
     } catch {}
   }
 }
@@ -640,56 +818,77 @@ function splitTranslation(out) {
   return m ? { subject: m[1].trim(), body: m[2].replace(/^\n+/, '') } : { subject: '', body: out };
 }
 
+// 逐段吐出译文；出错时抛出（已经译出一部分就算了，留着那部分）
+async function streamTranslation(prompt, abort, onDelta) {
+  if (source() === 'api') {
+    const msg = await api.request({
+      model: model(),
+      effort: 'low',
+      system: TRANSLATE_PROMPT,
+      messages: [{ role: 'user', content: prompt }],
+      signal: abort.signal,
+      onEvent: (e) => e.type === 'content_block_delta' && e.delta.type === 'text_delta' && onDelta(e.delta.text),
+    });
+    if (msg.stop_reason !== 'end_turn') throw new Error(msg.stop_reason === 'refusal' ? 'Claude 没有翻译这封邮件（被安全规则拦下了）。' : '翻译中断了，请再试一次。');
+    return;
+  }
+  await loadSdk();
+  const { exe, cwd, env } = runtime();
+  const q = sdk.query({
+    prompt,
+    options: {
+      model: model(),
+      effort: 'low',
+      systemPrompt: TRANSLATE_PROMPT,
+      tools: [],
+      strictMcpConfig: true,
+      settingSources: [],
+      maxTurns: 1,
+      includePartialMessages: true,
+      persistSession: false,
+      cwd,
+      env,
+      abortController: abort,
+      ...(exe ? { pathToClaudeCodeExecutable: exe } : {}),
+    },
+  });
+  let failed = null;
+  let any = false;
+  for await (const m of q) {
+    if (m.type === 'stream_event' && m.event.type === 'content_block_delta' && m.event.delta && m.event.delta.type === 'text_delta') {
+      any = true;
+      onDelta(m.event.delta.text);
+    } else if (m.type === 'assistant' && m.error) {
+      failed = friendlyAiError(m.error);
+    } else if (m.type === 'result' && (m.subtype !== 'success' || m.is_error)) {
+      failed = failed || friendlyAiError(m.result || m.subtype);
+    }
+  }
+  if (failed && !any) throw new Error(failed);
+}
+
 async function translate({ requestId, accountId, path: p, uid }) {
   const send = (x) => emit('ai:translate', { requestId, ...x });
   const abort = new AbortController();
   translating.set(requestId, abort);
   let out = '';
   try {
-    await loadSdk();
-    const { exe, cwd, env } = runtime();
     const msg = await mail.readMessage(accountId, p, uid);
     let body = (msg.text || htmlToText(msg.html || '')).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
     const MAX = 24000;
     const cut = body.length > MAX;
     if (cut) body = body.slice(0, MAX);
-    const q = sdk.query({
-      prompt: `主题：${msg.subject || ''}\n\n<email_body>\n${body}\n</email_body>`,
-      options: {
-        model: MODEL,
-        effort: 'low',
-        systemPrompt: TRANSLATE_PROMPT,
-        tools: [],
-        strictMcpConfig: true,
-        settingSources: [],
-        maxTurns: 1,
-        includePartialMessages: true,
-        persistSession: false,
-        cwd,
-        env,
-        abortController: abort,
-        ...(exe ? { pathToClaudeCodeExecutable: exe } : {}),
-      },
+    await streamTranslation(`主题：${msg.subject || ''}\n\n<email_body>\n${body}\n</email_body>`, abort, (delta) => {
+      out += delta;
+      send({ type: 'delta', ...splitTranslation(out) });
     });
-    let failed = null;
-    for await (const m of q) {
-      if (m.type === 'stream_event' && m.event.type === 'content_block_delta' && m.event.delta && m.event.delta.type === 'text_delta') {
-        out += m.event.delta.text;
-        send({ type: 'delta', ...splitTranslation(out) });
-      } else if (m.type === 'assistant' && m.error) {
-        failed = friendlyAiError(m.error);
-      } else if (m.type === 'result' && (m.subtype !== 'success' || m.is_error)) {
-        failed = failed || friendlyAiError(m.result || m.subtype);
-      }
-    }
-    if (failed && !out.trim()) throw new Error(failed);
     const result = { ...splitTranslation(out), truncated: cut, at: Date.now() };
     fs.mkdirSync(transDir(), { recursive: true });
     fs.writeFileSync(transFile(accountId, p, uid), JSON.stringify(result));
     send({ type: 'done', ...result });
   } catch (err) {
     if (abort.signal.aborted) send({ type: 'cancelled' });
-    else send({ type: 'error', message: friendlyAiError(err && err.message) });
+    else send({ type: 'error', message: errorText(err) });
   } finally {
     translating.delete(requestId);
   }
@@ -701,7 +900,8 @@ function cancelTranslate(requestId) {
 }
 
 module.exports = {
-  MODEL,
+  model,
+  source,
   runtime,
   friendlyAiError,
   // 给别的模块（AI 整理）用同一份 SDK
@@ -712,10 +912,20 @@ module.exports = {
   translate,
   cancelTranslate,
   cachedTranslation,
-  init(emitter) {
+  init(emitter, whenChanged) {
     emit = emitter;
+    onChanged = whenChanged;
+    probeShell();
+  },
+  // 换了接法或 claude 的位置
+  sourceChanged() {
+    reset();
+    probeShell();
+    changed();
   },
   status,
+  fullStatus,
+  setKey,
   send,
   interrupt,
   reset,

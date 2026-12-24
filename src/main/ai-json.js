@@ -1,5 +1,6 @@
 // 问 Claude 一次、拿回一个 JSON：没有任何工具，只读只答。AI 整理和“在等对方”共用。
 const ai = require('./ai-service');
+const api = require('./ai-api');
 
 function parseJson(text) {
   const s = String(text || '');
@@ -13,8 +14,25 @@ function parseJson(text) {
   }
 }
 
+// 直连 API。输出一直对不上格式时会以 schema_enforcement_failed 结束，重发一次多半就好
+async function askApi({ system, schema, text, blocks, signal }) {
+  for (let retry = false; ; retry = true) {
+    const msg = await api.request({ model: ai.model(), effort: 'low', system, schema, signal, messages: [{ role: 'user', content: [...blocks, { type: 'text', text }] }] });
+    const out = msg.stop_reason === 'end_turn' ? parseJson(api.textOf(msg)) : null;
+    if (out) return out;
+    if (msg.stop_reason === 'refusal') throw new Error('Claude 没有处理这批邮件（被安全规则拦下了）');
+    if (msg.stop_reason === 'max_tokens') throw new Error('AI 的回答太长，被截断了');
+    if (retry) throw new Error('AI 没有返回可用的结果');
+  }
+}
+
 // 返回解析好的对象；被停止时抛出带 stopped 的错误
-async function askJson({ system, schema, text, blocks = [], signal }) {
+function askJson(req) {
+  const q = { blocks: [], ...req };
+  return ai.source() === 'api' ? askApi(q) : askCode(q);
+}
+
+async function askCode({ system, schema, text, blocks, signal }) {
   const sdk = await ai.sdk();
   const { exe, cwd, env } = ai.runtime();
   const abort = new AbortController();
@@ -30,7 +48,7 @@ async function askJson({ system, schema, text, blocks = [], signal }) {
   const q = sdk.query({
     prompt,
     options: {
-      model: ai.MODEL,
+      model: ai.model(),
       effort: 'low',
       systemPrompt: system,
       tools: [],

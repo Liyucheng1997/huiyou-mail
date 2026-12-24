@@ -20,6 +20,13 @@ export function debounce(fn, ms) {
   };
 }
 
+// ---------- Windows / Mac 的差别 ----------
+export const isMac = document.documentElement.dataset.os === 'mac';
+// 主修饰键：Windows 用 Ctrl，Mac 用 ⌘（Mac 上 Ctrl + 点击是右键，不能当多选）
+export const modKey = (e) => (isMac ? e.metaKey : e.ctrlKey || e.metaKey);
+// 快捷键的写法：'Ctrl+J' 在 Mac 上显示成 '⌘J'
+export const keyLabel = (s) => (isMac ? s.replace(/Ctrl\s*\+\s*/g, '⌘') : s);
+
 // 极简事件总线
 const handlers = new Map();
 export const bus = {

@@ -1,5 +1,5 @@
 // 渲染进程入口：顶栏、搜索、状态栏、快捷键、未读角标，以及主进程事件
-import { $, h, bus, debounce, msgKey, escapeHtml } from './util.js';
+import { $, h, bus, debounce, msgKey, escapeHtml, isMac, modKey, keyLabel } from './util.js';
 import { icon } from './icons.js';
 import {
   state, api, loadAccounts, loadMessages, loadFolders, refreshUnread, refreshTriage, setView, syncView, select, selectedMessages,
@@ -54,8 +54,8 @@ function buildTitlebar() {
       <button class="search-clear hidden" title="清除">${icon('close', 12)}</button>
     </div>
     <div class="tb-actions">
-      <button class="tb-round" data-a="sync" title="立即收信 (F5)">${icon('refresh', 17)}</button>
-      <button class="btn ai-btn" title="和 AI 对话：让它查邮件、清理、起草 (Ctrl+J)">${icon('sparkle', 15)}问 AI</button>
+      <button class="tb-round" data-a="sync" title="立即收信 (${isMac ? '⌘R' : 'F5'})">${icon('refresh', 17)}</button>
+      <button class="btn ai-btn" title="和 AI 对话：让它查邮件、清理、起草 (${keyLabel('Ctrl+J')})">${icon('sparkle', 15)}问 AI</button>
       <button class="tb-round" data-a="theme"></button>
     </div>`;
   const theme = tb.querySelector('[data-a=theme]');
@@ -172,7 +172,7 @@ function renderStatus(keep = false) {
   }
 }
 
-// ---------- 任务栏角标：只数你不在时新来的邮件，切回驿站就清零 ----------
+// ---------- 任务栏 / 程序坞角标：只数你不在时新来的邮件，切回驿站就清零 ----------
 // （总未读数大多是没用的旧邮件，挂个 99+ 没意义）
 function drawBadge(count) {
   if (!count) return null;
@@ -243,6 +243,7 @@ function wireEvents() {
   api.app.onCommand((cmd) => {
     if (cmd === 'compose') openCompose({ mode: 'new' });
     if (cmd === 'overview') setView({ type: 'ai' });
+    if (cmd === 'settings') openSettings();
   });
 
   document.addEventListener('keydown', onKey);
@@ -251,24 +252,24 @@ function wireEvents() {
 function onKey(e) {
   const t = e.target;
   const typing = t.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(t.tagName);
-  if (e.key === 'F5') {
+  if (e.key === 'F5' || (isMac && e.metaKey && e.key.toLowerCase() === 'r')) {
     e.preventDefault();
     return manualSync();
   }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
+  if (modKey(e) && e.key.toLowerCase() === 'n') {
     e.preventDefault();
     return openCompose({ mode: 'new' });
   }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'j') {
+  if (modKey(e) && e.key.toLowerCase() === 'j') {
     e.preventDefault();
     return toggleAi();
   }
-  if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+  if (modKey(e) && e.key === ',') {
     e.preventDefault();
     return openSettings();
   }
   if (typing || topOverlay() || isComposing() || e.altKey) return;
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+  if (modKey(e) && e.key.toLowerCase() === 'a') {
     e.preventDefault();
     import('./state.js').then(({ visibleMessages }) => {
       state.selected = new Set(visibleMessages().map(msgKey));
@@ -280,7 +281,8 @@ function onKey(e) {
   }
   if (e.ctrlKey || e.metaKey) return;
   const sel = selectedMessages();
-  switch (e.key) {
+  // Mac 键盘上的“delete”键，浏览器里叫 Backspace
+  switch (isMac && e.key === 'Backspace' ? 'Delete' : e.key) {
     case '/':
       e.preventDefault();
       $('#search').focus();
