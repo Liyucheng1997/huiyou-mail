@@ -272,6 +272,7 @@ try {
     await sleep(800);
     keystroke('n');
     await until('写信窗口', () => js(`!!document.querySelector('.cf-subject')`));
+    await sleep(1000); // 窗口打开后会自动把光标放到“收件人”，等它放完再换地方
     await js(`document.querySelector('.cf-subject').focus()`);
     execFileSync('/usr/bin/pbcopy', { input: 'yizhan' });
     keystroke('v');

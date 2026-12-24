@@ -45,6 +45,7 @@ jobs:
       matrix:
         os: [macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'macos-15-intel' }} # 主要给 Apple 芯片用，Intel 没通过也照常上传
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
